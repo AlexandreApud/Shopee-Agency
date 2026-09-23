@@ -138,3 +138,52 @@ class RevenueSummary:
         metrics[LABEL_TOTAL_REVENUE] = f"R$ {self.total_revenue:.2f}"
         metrics[LABEL_AVG_TICKET] = f"R$ {self.average_ticket:.2f}"
         return metrics
+
+
+@dataclass(frozen=True)
+class WeeklyLeadTimeMetric:
+    """
+    Data transfer object representing operational Lead Time performance for a specific calendar week.
+    Allows comparing driver / truck schedule changes across weeks.
+    """
+    week_number: int
+    year: int
+    label: str
+    date_range_str: str
+    dispatched_count: int
+    average_minutes: float
+    average_formatted: str
+    median_minutes: float
+    median_formatted: str
+    min_formatted: str
+    max_formatted: str
+    typical_truck_time: str
+
+
+@dataclass(frozen=True)
+class HourlyVolumeMetric:
+    """
+    Data transfer object representing inbound package arrival frequency by hour of the day.
+    Identifies seller rush hours and peak inflow.
+    """
+    hour_bin: str
+    hour_start: int
+    package_count: int
+    percentage: float
+    is_peak: bool
+
+
+@dataclass(frozen=True)
+class WeeklyComparisonSummary:
+    """
+    Comparison between two operational weeks to measure the impact of truck timetable adjustments.
+    """
+    week_a_label: str
+    week_b_label: str
+    lead_time_a: str
+    lead_time_b: str
+    delta_minutes: float
+    percent_change: float
+    is_improvement: bool
+    summary_text: str
+

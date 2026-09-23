@@ -266,3 +266,122 @@ class ExcelExporter:
 
         ws.column_dimensions["A"].width = 52
         ws.column_dimensions["B"].width = 28
+
+    def export_analytics_report(
+        self,
+        reference_month: Optional[str],
+        weekly_metrics: list,
+        hourly_metrics: list,
+    ) -> Path:
+        """
+        Exports weekly lead time metrics and hourly volume distribution into a formatted Excel report.
+        """
+        month_tag = reference_month.replace("-", "_") if reference_month else "Consolidado"
+        filename = f"Relatorio_Analitico_Shopee_{month_tag}.xlsx"
+        target_path = self.default_output_dir / filename
+
+        wb = openpyxl.Workbook()
+
+        title_font = Font(name="Calibri", size=14, bold=True, color="1F497D")
+        sub_font = Font(name="Calibri", size=10, italic=True, color="595959")
+        header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
+        peak_fill = PatternFill(start_color="FFF3E0", end_color="FFF3E0", fill_type="solid")
+        peak_font = Font(name="Calibri", size=11, bold=True, color="E65100")
+        regular_font = Font(name="Calibri", size=11)
+        thin_border = Border(
+            left=Side(style="thin", color="D9D9D9"),
+            right=Side(style="thin", color="D9D9D9"),
+            top=Side(style="thin", color="D9D9D9"),
+            bottom=Side(style="thin", color="D9D9D9"),
+        )
+
+        # Sheet 1: Weekly Lead Time
+        ws_week = wb.active
+        ws_week.title = "Lead_Time_Semanal"
+
+        ws_week["A1"] = f"Relatório Semanal de Lead Time - Agência Shopee ({reference_month or 'Geral'})"
+        ws_week["A1"].font = title_font
+        ws_week["A2"] = "Acompanhamento do impacto de alterações no horário da coleta do caminhão"
+        ws_week["A2"].font = sub_font
+
+        headers_week = [
+            "Semana",
+            "Período",
+            "Pacotes Despachados",
+            "Lead Time Médio Útil",
+            "Média (Min)",
+            "Mediana",
+            "Menor Tempo",
+            "Maior Tempo",
+            "Horário Coleta Caminhão",
+        ]
+        curr_row = 4
+        for col_idx, h in enumerate(headers_week, start=1):
+            cell = ws_week.cell(row=curr_row, column=col_idx, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = thin_border
+        curr_row += 1
+
+        for w in weekly_metrics:
+            vals = [
+                f"Semana {w.week_number:02d}",
+                w.date_range_str,
+                w.dispatched_count,
+                w.average_formatted,
+                w.average_minutes,
+                w.median_formatted,
+                w.min_formatted,
+                w.max_formatted,
+                w.typical_truck_time,
+            ]
+            for col_idx, v in enumerate(vals, start=1):
+                c = ws_week.cell(row=curr_row, column=col_idx, value=v)
+                c.font = regular_font
+                c.border = thin_border
+                c.alignment = Alignment(horizontal="center" if col_idx != 2 else "left", vertical="center")
+            curr_row += 1
+
+        for col in ["A", "B", "C", "D", "E", "F", "G", "H", "I"]:
+            ws_week.column_dimensions[col].width = 22
+
+        # Sheet 2: Hourly Volume
+        ws_hour = wb.create_sheet(title="Volumetria_Por_Hora")
+        ws_hour["A1"] = f"Volumetria de Entrada por Faixa Horária - Agência Shopee ({reference_month or 'Geral'})"
+        ws_hour["A1"].font = title_font
+        ws_hour["A2"] = "Análise de fluxo hora a hora para definição do melhor horário de coleta"
+        ws_hour["A2"].font = sub_font
+
+        headers_hour = ["Faixa Horária", "Pacotes Recebidos", "Participação (%)", "Status de Fluxo"]
+        curr_row = 4
+        for col_idx, h in enumerate(headers_hour, start=1):
+            cell = ws_hour.cell(row=curr_row, column=col_idx, value=h)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = thin_border
+        curr_row += 1
+
+        for hm in hourly_metrics:
+            status_txt = "Horário de Pico (Alta Demanda)" if hm.is_peak else "Fluxo Regular"
+            vals = [hm.hour_bin, hm.package_count, f"{hm.percentage:.1f}%", status_txt]
+            for col_idx, v in enumerate(vals, start=1):
+                c = ws_hour.cell(row=curr_row, column=col_idx, value=v)
+                c.border = thin_border
+                c.alignment = Alignment(horizontal="center" if col_idx != 1 else "left", vertical="center")
+                if hm.is_peak:
+                    c.fill = peak_fill
+                    c.font = peak_font
+                else:
+                    c.font = regular_font
+            curr_row += 1
+
+        for col, w in [("A", 24), ("B", 20), ("C", 20), ("D", 32)]:
+            ws_hour.column_dimensions[col].width = w
+
+        wb.save(target_path)
+        wb.close()
+        return target_path
+

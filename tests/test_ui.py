@@ -68,6 +68,30 @@ class TestUIComponents(unittest.TestCase):
 
         app.destroy()
 
+    @patch("ui.app_window.PortalSyncer")
+    @patch("ui.app_window.PackageRepository")
+    def test_tab_analytics_initialization(self, mock_repo, mock_syncer):
+        """Tests that Tab 3 (Analytics) initializes controls, tabs, and renders widgets correctly."""
+        if self.root is None:
+            self.skipTest("Tkinter display not available in this environment")
+
+        app = LeadTimeApp()
+        app.withdraw()
+
+        # Check Tab 3 existence in notebook
+        tab_names = [app.notebook.tab(i, "text") for i in range(app.notebook.index("end"))]
+        self.assertTrue(any("Semanal" in name for name in tab_names))
+
+        # Check Tab 3 UI widgets
+        self.assertIsNotNone(app.ana_month_combo)
+        self.assertIsNotNone(app.ana_weeks_container)
+        self.assertIsNotNone(app.ana_combo_week_a)
+        self.assertIsNotNone(app.ana_combo_week_b)
+        self.assertIsNotNone(app.ana_hourly_card)
+        self.assertIsNotNone(app.ana_hourly_week_filter)
+
+        app.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

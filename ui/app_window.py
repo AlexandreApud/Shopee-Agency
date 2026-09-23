@@ -30,10 +30,18 @@ from services import (
     RevenueCalculator,
     ExcelExporter,
     PortalSyncer,
+    AnalyticsEngine,
 )
 from services.monthly_engine import MonthlyEngine
 from database.repository import PackageRepository
-from models import LeadTimeSummary, RevenueSummary
+from models import (
+    LeadTimeSummary,
+    RevenueSummary,
+    WeeklyLeadTimeMetric,
+    HourlyVolumeMetric,
+    WeeklyComparisonSummary,
+)
+
 
 
 class ScrollableFrame(tk.Frame):
@@ -122,6 +130,10 @@ class LeadTimeApp(tk.Tk):
         self.monthly_engine = MonthlyEngine(self.repo)
         self.syncer = PortalSyncer()
         self.exporter = ExcelExporter(DEFAULT_OUTPUT_DIR)
+        self.analytics_engine = AnalyticsEngine(self.repo)
+
+        self.current_weekly_metrics: List[WeeklyLeadTimeMetric] = []
+        self.current_hourly_metrics: List[HourlyVolumeMetric] = []
 
         self.current_month_str = datetime.now().strftime("%Y-%m")
 
@@ -145,6 +157,7 @@ class LeadTimeApp(tk.Tk):
 
         # Automatically load current month stats on startup
         self._load_current_month_data()
+        self._refresh_analytics_dropdowns()
         self.bind("<FocusIn>", lambda e: self.refresh_session_status())
         self._schedule_session_check()
 
@@ -298,7 +311,7 @@ class LeadTimeApp(tk.Tk):
         self.lbl_session_status.pack(side="right")
 
     def _build_notebook_tabs(self) -> None:
-        """Builds tabbed view separating Current Month from Past Months History."""
+        """Builds tabbed view separating Current Month, Past Months History, and Analytics Reports."""
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=20, pady=(10, 4))
 
@@ -314,9 +327,16 @@ class LeadTimeApp(tk.Tk):
         self.notebook.add(self.tab_history_container, text="📅  Histórico de Meses Anteriores")
         self._build_history_tab(self.tab_history)
 
+        # Tab 3: Relatórios: Semanal & Horários
+        self.tab_analytics_container = ScrollableFrame(self.notebook, bg="#F8FAFC")
+        self.tab_analytics = self.tab_analytics_container.scrollable_content
+        self.notebook.add(self.tab_analytics_container, text="📈  Relatórios: Semanal & Horários")
+        self._build_analytics_tab(self.tab_analytics)
+
         # Make sure scrollwheel works on inner controls
         self.tab_current_container.bind_mousewheel(self.tab_current)
         self.tab_history_container.bind_mousewheel(self.tab_history)
+        self.tab_analytics_container.bind_mousewheel(self.tab_analytics)
 
     # =========================================================================
     # TAB 1: CURRENT MONTH (MÊS ATUAL)
@@ -675,6 +695,580 @@ class LeadTimeApp(tk.Tk):
         self.hist_lbl_lead_details.pack(anchor="w")
 
         self._refresh_history_months_dropdown()
+
+    # =========================================================================
+    # TAB 3: RELATÓRIOS: SEMANAL & HORÁRIOS (ANALYTICS)
+    # =========================================================================
+    def _build_analytics_tab(self, parent: tk.Widget) -> None:
+        """
+        Builds the analytics tab featuring weekly Lead Time breakdown,
+        interactive week-over-week truck shift comparison, and hourly inbound volume distribution.
+        """
+        # 1. Top Control Bar (Month selection & Excel export)
+        ctrl_card = tk.Frame(
+            parent,
+            bg="#FFFFFF",
+            bd=1,
+            relief="solid",
+            highlightbackground="#E2E8F0",
+            highlightthickness=1,
+        )
+        ctrl_card.pack(fill="x", padx=10, pady=(10, 6))
+
+        c_inner = tk.Frame(ctrl_card, bg="#FFFFFF", padx=14, pady=10)
+        c_inner.pack(fill="x")
+
+        # Top row: Month combo + Refresh button + Export Excel button
+        c_top = tk.Frame(c_inner, bg="#FFFFFF")
+        c_top.pack(fill="x")
+
+        lbl_m = tk.Label(
+            c_top,
+            text="📅 Mês de Análise:",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FFFFFF",
+            fg="#0F172A",
+        )
+        lbl_m.pack(side="left", padx=(0, 6))
+
+        self.ana_month_combo = ttk.Combobox(c_top, width=12, state="readonly")
+        self.ana_month_combo.pack(side="left", padx=(0, 10))
+        self.ana_month_combo.bind("<<ComboboxSelected>>", lambda e: self._load_analytics_data())
+
+        btn_ana_refresh = ttk.Button(
+            c_top,
+            text="🔄 Atualizar Indicadores",
+            style="Secondary.TButton",
+            command=self._load_analytics_data,
+        )
+        btn_ana_refresh.pack(side="left", padx=4)
+
+        btn_ana_export = ttk.Button(
+            c_top,
+            text="📥 Exportar Relatório Excel (2 Abas)",
+            style="Sync.TButton",
+            command=self._handle_export_analytics_excel,
+        )
+        btn_ana_export.pack(side="right", padx=4)
+
+        lbl_ana_desc = tk.Label(
+            c_inner,
+            text="Acompanhe a evolução do Lead Time por semana para avaliar a troca de horário do motorista e analise a curva horária de chegada dos pacotes.",
+            font=("Segoe UI", 8),
+            bg="#FFFFFF",
+            fg="#64748B",
+        )
+        lbl_ana_desc.pack(anchor="w", pady=(6, 0))
+
+        # 2. Section 1: Lead Time Semanal
+        sec1_header = tk.Frame(parent, bg="#F8FAFC")
+        sec1_header.pack(fill="x", padx=10, pady=(10, 4))
+
+        tk.Label(
+            sec1_header,
+            text="📅 LEAD TIME SEMANAL (DROP-OFF ATÉ A COLETA DO CAMINHÃO)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        tk.Label(
+            sec1_header,
+            text="Métricas consolidadas semana a semana (ISO). O horário típico indica a média aproximada de saída do caminhão.",
+            font=("Segoe UI", 8),
+            fg="#64748B",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        # Container for weekly cards (will be populated dynamically in _render_weekly_metrics)
+        self.ana_weeks_container = tk.Frame(parent, bg="#F8FAFC")
+        self.ana_weeks_container.pack(fill="x", padx=6, pady=(0, 8))
+
+        # Interactive Comparison Card (Week A vs Week B)
+        comp_card = tk.Frame(
+            parent,
+            bg="#FFFFFF",
+            bd=1,
+            relief="solid",
+            highlightbackground="#E2E8F0",
+            highlightthickness=1,
+        )
+        comp_card.pack(fill="x", padx=10, pady=(0, 12))
+
+        c_accent = tk.Frame(comp_card, bg="#6366F1", height=3)
+        c_accent.pack(fill="x", side="top")
+
+        comp_body = tk.Frame(comp_card, bg="#FFFFFF", padx=14, pady=10)
+        comp_body.pack(fill="x")
+
+        tk.Label(
+            comp_body,
+            text="⚖️ COMPARAR DUAS SEMANAS (ANÁLISE DE IMPACTO DO HORÁRIO DO MOTORISTA)",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FFFFFF",
+            fg="#0F172A",
+        ).pack(anchor="w", pady=(0, 2))
+
+        tk.Label(
+            comp_body,
+            text="Selecione as semanas que deseja contrastar (por exemplo: Semana antes da troca de horário vs Semana atual).",
+            font=("Segoe UI", 8),
+            bg="#FFFFFF",
+            fg="#64748B",
+        ).pack(anchor="w", pady=(0, 8))
+
+        # Selectors row
+        sel_row = tk.Frame(comp_body, bg="#FFFFFF")
+        sel_row.pack(fill="x", pady=(0, 8))
+
+        tk.Label(sel_row, text="Semana Base (Antes):", font=("Segoe UI", 8, "bold"), bg="#FFFFFF", fg="#334155").pack(side="left", padx=(0, 4))
+        self.ana_combo_week_a = ttk.Combobox(sel_row, width=28, state="readonly")
+        self.ana_combo_week_a.pack(side="left", padx=(0, 14))
+
+        tk.Label(sel_row, text="Semana Comparada (Depois):", font=("Segoe UI", 8, "bold"), bg="#FFFFFF", fg="#334155").pack(side="left", padx=(0, 4))
+        self.ana_combo_week_b = ttk.Combobox(sel_row, width=28, state="readonly")
+        self.ana_combo_week_b.pack(side="left", padx=(0, 14))
+
+        btn_run_comp = tk.Button(
+            sel_row,
+            text="Comparar Semanas",
+            font=("Segoe UI", 8, "bold"),
+            bg="#6366F1",
+            fg="#FFFFFF",
+            relief="flat",
+            cursor="hand2",
+            padx=12,
+            pady=3,
+            command=self._handle_compare_weeks,
+        )
+        btn_run_comp.pack(side="left")
+
+        # Result box
+        self.ana_comp_result_frame = tk.Frame(
+            comp_body,
+            bg="#F8FAFC",
+            bd=1,
+            relief="solid",
+            highlightbackground="#CBD5E1",
+            padx=12,
+            pady=8,
+        )
+        self.ana_comp_result_frame.pack(fill="x")
+
+        self.lbl_ana_comp_delta = tk.Label(
+            self.ana_comp_result_frame,
+            text="Selecione duas semanas acima e clique em 'Comparar Semanas' para ver o comparativo.",
+            font=("Segoe UI", 9, "bold"),
+            bg="#F8FAFC",
+            fg="#475569",
+            justify="left",
+        )
+        self.lbl_ana_comp_delta.pack(anchor="w")
+
+        self.lbl_ana_comp_summary = tk.Label(
+            self.ana_comp_result_frame,
+            text="",
+            font=("Segoe UI", 8),
+            bg="#F8FAFC",
+            fg="#64748B",
+            justify="left",
+            wraplength=850,
+        )
+        self.lbl_ana_comp_summary.pack(anchor="w", pady=(2, 0))
+
+        # 3. Section 2: Hourly Inbound Distribution
+        sec2_header = tk.Frame(parent, bg="#F8FAFC")
+        sec2_header.pack(fill="x", padx=10, pady=(4, 4))
+
+        tk.Label(
+            sec2_header,
+            text="⏰ VOLUMETRIA DE ENTRADA POR FAIXA HORÁRIA (08:00 ÀS 19:30)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        tk.Label(
+            sec2_header,
+            text="Curva de fluxo de recebimento de pacotes na agência para identificar horários de pico e calibrar o horário de coleta.",
+            font=("Segoe UI", 8),
+            fg="#64748B",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        # Hourly Card Container
+        self.ana_hourly_card = tk.Frame(
+            parent,
+            bg="#FFFFFF",
+            bd=1,
+            relief="solid",
+            highlightbackground="#E2E8F0",
+            highlightthickness=1,
+        )
+        self.ana_hourly_card.pack(fill="x", padx=10, pady=(0, 14))
+
+        h_accent = tk.Frame(self.ana_hourly_card, bg="#0EA5E9", height=3)
+        h_accent.pack(fill="x", side="top")
+
+        h_body = tk.Frame(self.ana_hourly_card, bg="#FFFFFF", padx=14, pady=10)
+        h_body.pack(fill="x")
+
+        # Filter bar inside hourly card
+        h_filter_bar = tk.Frame(h_body, bg="#FFFFFF")
+        h_filter_bar.pack(fill="x", pady=(0, 10))
+
+        tk.Label(
+            h_filter_bar,
+            text="Filtrar por Semana:",
+            font=("Segoe UI", 8, "bold"),
+            bg="#FFFFFF",
+            fg="#334155",
+        ).pack(side="left", padx=(0, 6))
+
+        self.ana_hourly_week_filter = ttk.Combobox(h_filter_bar, width=24, state="readonly")
+        self.ana_hourly_week_filter.pack(side="left", padx=(0, 10))
+        self.ana_hourly_week_filter.bind("<<ComboboxSelected>>", lambda e: self._on_hourly_filter_changed())
+
+        # Container for horizontal bars
+        self.ana_hourly_rows_frame = tk.Frame(h_body, bg="#FFFFFF")
+        self.ana_hourly_rows_frame.pack(fill="x", pady=(0, 10))
+
+        # Insights Box
+        self.ana_insight_box = tk.Frame(
+            h_body,
+            bg="#F0FDF4",
+            bd=1,
+            relief="solid",
+            highlightbackground="#86EFAC",
+            padx=12,
+            pady=8,
+        )
+        self.ana_insight_box.pack(fill="x")
+
+        self.lbl_ana_insight = tk.Label(
+            self.ana_insight_box,
+            text="",
+            font=("Segoe UI", 8),
+            bg="#F0FDF4",
+            fg="#166534",
+            justify="left",
+            wraplength=850,
+        )
+        self.lbl_ana_insight.pack(anchor="w")
+
+    def _render_weekly_metrics(self) -> None:
+        """Dynamically populates weekly metric cards in the analytics tab."""
+        for widget in self.ana_weeks_container.winfo_children():
+            widget.destroy()
+
+        if not self.current_weekly_metrics:
+            empty_lbl = tk.Label(
+                self.ana_weeks_container,
+                text="Nenhum dado de drop-off disponível para o mês selecionado.",
+                font=("Segoe UI", 9),
+                bg="#F8FAFC",
+                fg="#64748B",
+                pady=10,
+            )
+            empty_lbl.pack(anchor="w", padx=10)
+            return
+
+        cards_per_row = 3
+        for col in range(cards_per_row):
+            self.ana_weeks_container.grid_columnconfigure(col, weight=1)
+
+        for idx, metric in enumerate(self.current_weekly_metrics):
+            row = idx // cards_per_row
+            col = idx % cards_per_row
+
+            card = tk.Frame(
+                self.ana_weeks_container,
+                bg="#FFFFFF",
+                bd=1,
+                relief="solid",
+                highlightbackground="#E2E8F0",
+                highlightthickness=1,
+            )
+            card.grid(row=row, column=col, sticky="nsew", padx=4, pady=4)
+
+            top_bar = tk.Frame(card, bg="#EE4D2D", height=3)
+            top_bar.pack(fill="x", side="top")
+
+            c_inner = tk.Frame(card, bg="#FFFFFF", padx=12, pady=10)
+            c_inner.pack(fill="both", expand=True)
+
+            tk.Label(
+                c_inner,
+                text=metric.label,
+                font=("Segoe UI", 9, "bold"),
+                bg="#FFFFFF",
+                fg="#0F172A",
+            ).pack(anchor="w")
+
+            tk.Label(
+                c_inner,
+                text=f"Período: {metric.date_range_str}",
+                font=("Segoe UI", 8),
+                bg="#FFFFFF",
+                fg="#64748B",
+            ).pack(anchor="w", pady=(0, 4))
+
+            tk.Label(
+                c_inner,
+                text=metric.average_formatted,
+                font=("Segoe UI", 18, "bold"),
+                bg="#FFFFFF",
+                fg="#EA580C" if metric.dispatched_count > 0 else "#94A3B8",
+            ).pack(anchor="w")
+
+            tk.Label(
+                c_inner,
+                text=f"Média: {metric.average_minutes:.1f} min ({metric.dispatched_count} pacotes desp.)",
+                font=("Segoe UI", 8),
+                bg="#FFFFFF",
+                fg="#334155",
+            ).pack(anchor="w")
+
+            tk.Label(
+                c_inner,
+                text=f"Mediana: {metric.median_formatted} | Mín: {metric.min_formatted} | Máx: {metric.max_formatted}",
+                font=("Segoe UI", 7),
+                bg="#FFFFFF",
+                fg="#64748B",
+            ).pack(anchor="w", pady=(2, 4))
+
+            truck_frame = tk.Frame(c_inner, bg="#F0F9FF", bd=1, relief="solid", highlightbackground="#BAE6FD")
+            truck_frame.pack(fill="x", pady=(2, 0))
+
+            tk.Label(
+                truck_frame,
+                text=f"🚛 Coleta do Caminhão: ~{metric.typical_truck_time}",
+                font=("Segoe UI", 8, "bold"),
+                bg="#F0F9FF",
+                fg="#0369A1",
+                padx=6,
+                pady=2,
+            ).pack(anchor="w")
+
+        # Recursively bind scroll wheel to new cards
+        self.tab_analytics_container.bind_mousewheel(self.ana_weeks_container)
+
+    def _render_hourly_metrics(self) -> None:
+        """Renders the horizontal proportional volume bars for hourly distribution."""
+        for widget in self.ana_hourly_rows_frame.winfo_children():
+            widget.destroy()
+
+        if not self.current_hourly_metrics:
+            empty_lbl = tk.Label(
+                self.ana_hourly_rows_frame,
+                text="Nenhum registro de recebimento no período selecionado.",
+                font=("Segoe UI", 9),
+                bg="#FFFFFF",
+                fg="#64748B",
+            )
+            empty_lbl.pack(anchor="w")
+            return
+
+        max_pct = max((m.percentage for m in self.current_hourly_metrics), default=1.0)
+        if max_pct <= 0:
+            max_pct = 1.0
+
+        for metric in self.current_hourly_metrics:
+            row_frame = tk.Frame(self.ana_hourly_rows_frame, bg="#FFFFFF", pady=2)
+            row_frame.pack(fill="x")
+
+            lbl_time = tk.Label(
+                row_frame,
+                text=metric.hour_bin,
+                font=("Segoe UI", 8, "bold" if metric.is_peak else "normal"),
+                bg="#FFFFFF",
+                fg="#0F172A" if metric.is_peak else "#475569",
+                width=14,
+                anchor="w",
+            )
+            lbl_time.pack(side="left")
+
+            bar_width = 320
+            bar_height = 16
+            canv = tk.Canvas(row_frame, width=bar_width, height=bar_height, bg="#F1F5F9", highlightthickness=0)
+            canv.pack(side="left", padx=8)
+
+            fill_width = int((metric.percentage / max_pct) * (bar_width - 4))
+            bar_color = "#EE4D2D" if metric.is_peak else "#3B82F6"
+
+            if fill_width > 0:
+                canv.create_rectangle(0, 0, max(fill_width, 4), bar_height, fill=bar_color, width=0)
+
+            lbl_vol = tk.Label(
+                row_frame,
+                text=f"{metric.package_count:>3} un ({metric.percentage:4.1f}%)",
+                font=("Segoe UI", 8, "bold" if metric.is_peak else "normal"),
+                bg="#FFFFFF",
+                fg="#0F172A",
+                width=12,
+                anchor="w",
+            )
+            lbl_vol.pack(side="left", padx=(4, 8))
+
+            if metric.is_peak:
+                badge = tk.Label(
+                    row_frame,
+                    text="🔥 PICO DE ENTRADA",
+                    font=("Segoe UI", 7, "bold"),
+                    bg="#FEF2F2",
+                    fg="#DC2626",
+                    padx=6,
+                    pady=1,
+                    relief="solid",
+                    bd=1,
+                )
+                badge.pack(side="left")
+
+        # Recursively bind scroll wheel to new rows
+        self.tab_analytics_container.bind_mousewheel(self.ana_hourly_rows_frame)
+
+    def _on_hourly_filter_changed(self) -> None:
+        """Handles user selecting a specific week filter for the hourly distribution."""
+        selected_month = self.ana_month_combo.get().strip() or self.current_month_str
+        chosen_filter = self.ana_hourly_week_filter.get().strip()
+
+        week_num = None
+        if "Semana" in chosen_filter:
+            try:
+                parts = chosen_filter.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    week_num = int(parts[1])
+            except Exception:
+                week_num = None
+
+        self.current_hourly_metrics = self.analytics_engine.compute_hourly_volume_distribution(
+            selected_month, week_filter=week_num
+        )
+        self._render_hourly_metrics()
+        insight_txt = self.analytics_engine.get_hourly_summary_insights(self.current_hourly_metrics)
+        self.lbl_ana_insight.config(text=insight_txt)
+
+    def _refresh_analytics_dropdowns(self) -> None:
+        """Refreshes available months and loads initial analytics metrics."""
+        all_months = self.monthly_engine.get_available_months()
+        if not all_months:
+            all_months = [self.current_month_str]
+
+        self.ana_month_combo["values"] = all_months
+        if self.current_month_str in all_months:
+            self.ana_month_combo.set(self.current_month_str)
+        else:
+            self.ana_month_combo.current(0)
+
+        self._load_analytics_data()
+
+    def _load_analytics_data(self) -> None:
+        """Computes weekly lead times, sets up comparison dropdowns and hourly distribution."""
+        selected_month = self.ana_month_combo.get().strip() or self.current_month_str
+
+        # 1. Weekly metrics
+        self.current_weekly_metrics = self.analytics_engine.compute_weekly_lead_time_metrics(selected_month)
+        self._render_weekly_metrics()
+
+        # 2. Populate comparison combo boxes
+        week_options = [
+            f"Semana {m.week_number} ({m.date_range_str}) - Lead: {m.average_formatted}"
+            for m in self.current_weekly_metrics
+        ]
+        self.ana_combo_week_a["values"] = week_options
+        self.ana_combo_week_b["values"] = week_options
+
+        if len(week_options) >= 2:
+            self.ana_combo_week_a.current(0)
+            self.ana_combo_week_b.current(1)
+            self._handle_compare_weeks()
+        elif len(week_options) == 1:
+            self.ana_combo_week_a.current(0)
+            self.ana_combo_week_b.set("")
+            self.lbl_ana_comp_delta.config(
+                text="Apenas 1 semana disponível no mês. Adicione mais dados para comparar.",
+                fg="#475569",
+            )
+            self.lbl_ana_comp_summary.config(text="")
+        else:
+            self.ana_combo_week_a.set("")
+            self.ana_combo_week_b.set("")
+            self.lbl_ana_comp_delta.config(text="Nenhuma semana disponível para comparação.", fg="#475569")
+            self.lbl_ana_comp_summary.config(text="")
+
+        # 3. Populate hourly week filter
+        filter_options = ["Todas as Semanas do Mês"] + [f"Semana {m.week_number}" for m in self.current_weekly_metrics]
+        self.ana_hourly_week_filter["values"] = filter_options
+        self.ana_hourly_week_filter.current(0)
+
+        # 4. Hourly metrics & insights
+        self.current_hourly_metrics = self.analytics_engine.compute_hourly_volume_distribution(selected_month)
+        self._render_hourly_metrics()
+        insight_txt = self.analytics_engine.get_hourly_summary_insights(self.current_hourly_metrics)
+        self.lbl_ana_insight.config(text=insight_txt)
+
+    def _handle_compare_weeks(self) -> None:
+        """Compares two selected weeks and displays the delta variance and tactical summary."""
+        val_a = self.ana_combo_week_a.get().strip()
+        val_b = self.ana_combo_week_b.get().strip()
+
+        if not val_a or not val_b:
+            messagebox.showinfo("Aviso", "Por favor, selecione duas semanas para comparar.")
+            return
+
+        def extract_week_num(val_str: str) -> Optional[int]:
+            try:
+                parts = val_str.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return int(parts[1])
+            except Exception:
+                pass
+            return None
+
+        w_a_num = extract_week_num(val_a)
+        w_b_num = extract_week_num(val_b)
+
+        metric_a = next((m for m in self.current_weekly_metrics if m.week_number == w_a_num), None)
+        metric_b = next((m for m in self.current_weekly_metrics if m.week_number == w_b_num), None)
+
+        if not metric_a or not metric_b:
+            messagebox.showwarning("Atenção", "Não foi possível localizar os dados das semanas selecionadas.")
+            return
+
+        comp = self.analytics_engine.compare_weeks(metric_a, metric_b)
+
+        if comp.is_improvement:
+            self.lbl_ana_comp_delta.config(
+                text=f"✅ MELHORIA: Redução de {abs(comp.delta_minutes):.1f} min ({comp.percent_change:+.1f}%) no Lead Time útil!",
+                fg="#059669",
+            )
+        else:
+            self.lbl_ana_comp_delta.config(
+                text=f"⚠️ AUMENTO: Acréscimo de {abs(comp.delta_minutes):.1f} min ({comp.percent_change:+.1f}%) no Lead Time útil.",
+                fg="#DC2626",
+            )
+
+        self.lbl_ana_comp_summary.config(text=comp.summary_text)
+
+    def _handle_export_analytics_excel(self) -> None:
+        """Exports the weekly lead time and hourly distribution into a styled 2-sheet Excel report."""
+        selected_month = self.ana_month_combo.get().strip() or self.current_month_str
+
+        if not self.current_weekly_metrics and not self.current_hourly_metrics:
+            messagebox.showwarning("Aviso", "Nenhum dado analítico disponível para exportar no mês selecionado.")
+            return
+
+        try:
+            out_file = self.exporter.export_analytics_report(
+                selected_month, self.current_weekly_metrics, self.current_hourly_metrics
+            )
+            messagebox.showinfo(
+                "Exportação Concluída",
+                f"Relatório Analítico de Lead Time Semanal e Curva Horária exportado com sucesso!\n\nArquivo:\n{out_file}",
+            )
+            os.startfile(out_file)
+        except Exception as exc:
+            messagebox.showerror("Erro ao Exportar", str(exc))
 
     # =========================================================================
     # HELPERS & UI COMPONENTS
@@ -1080,6 +1674,7 @@ class LeadTimeApp(tk.Tk):
         """Called on main thread when processing finishes."""
         self._load_current_month_data()
         self._refresh_history_months_dropdown()
+        self._refresh_analytics_dropdowns()
         self.status_var.set("Processamento concluído com sucesso e dados do Mês Atual atualizados!")
 
         if self.last_dropoff_file and self.last_dropoff_file.exists():
