@@ -144,7 +144,8 @@ class RevenueSummary:
 class WeeklyLeadTimeMetric:
     """
     Data transfer object representing operational Lead Time performance for a specific calendar week.
-    Allows comparing driver / truck schedule changes across weeks.
+    `week_number` represents the sequential week within the month (Semana 1, Semana 2, etc.).
+    `iso_week` preserves the underlying ISO calendar week for reference.
     """
     week_number: int
     year: int
@@ -158,6 +159,7 @@ class WeeklyLeadTimeMetric:
     min_formatted: str
     max_formatted: str
     typical_truck_time: str
+    iso_week: int = 0
 
 
 @dataclass(frozen=True)

@@ -46,23 +46,27 @@ class TestAnalyticsEngine(unittest.TestCase):
         metrics = self.engine.compute_weekly_lead_time_metrics(reference_month="2026-09")
         self.assertEqual(len(metrics), 2)
 
-        w36 = metrics[0]
-        self.assertEqual(w36.week_number, 36)
-        self.assertEqual(w36.dispatched_count, 2)
-        self.assertEqual(w36.average_minutes, 360.0)  # 6h = 360 min
-        self.assertEqual(w36.median_minutes, 360.0)
+        w1 = metrics[0]
+        self.assertEqual(w1.week_number, 1)
+        self.assertEqual(w1.iso_week, 36)
+        self.assertEqual(w1.dispatched_count, 2)
+        self.assertEqual(w1.average_minutes, 360.0)  # 6h = 360 min
+        self.assertEqual(w1.median_minutes, 360.0)
+        self.assertIn("Semana 1", w1.label)
 
-        w37 = metrics[1]
-        self.assertEqual(w37.week_number, 37)
-        self.assertEqual(w37.dispatched_count, 2)
-        self.assertEqual(w37.average_minutes, 120.0)  # 2h = 120 min
+        w2 = metrics[1]
+        self.assertEqual(w2.week_number, 2)
+        self.assertEqual(w2.iso_week, 37)
+        self.assertEqual(w2.dispatched_count, 2)
+        self.assertEqual(w2.average_minutes, 120.0)  # 2h = 120 min
+        self.assertIn("Semana 2", w2.label)
 
     def test_compare_weeks_improvement(self):
         """Tests that compare_weeks accurately computes improvement delta and percentage."""
         m_a = WeeklyLeadTimeMetric(
-            week_number=36,
+            week_number=1,
             year=2026,
-            label="Semana 36",
+            label="Semana 1 (01/09 a 07/09)",
             date_range_str="01/09 a 07/09",
             dispatched_count=50,
             average_minutes=360.0,
@@ -72,11 +76,12 @@ class TestAnalyticsEngine(unittest.TestCase):
             min_formatted="01:00:00",
             max_formatted="08:00:00",
             typical_truck_time="~15:00",
+            iso_week=36,
         )
         m_b = WeeklyLeadTimeMetric(
-            week_number=37,
+            week_number=2,
             year=2026,
-            label="Semana 37",
+            label="Semana 2 (08/09 a 14/09)",
             date_range_str="08/09 a 14/09",
             dispatched_count=60,
             average_minutes=120.0,
@@ -86,6 +91,7 @@ class TestAnalyticsEngine(unittest.TestCase):
             min_formatted="00:30:00",
             max_formatted="03:00:00",
             typical_truck_time="~18:00",
+            iso_week=37,
         )
 
         comparison = self.engine.compare_weeks(m_a, m_b)

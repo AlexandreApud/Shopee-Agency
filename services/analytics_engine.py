@@ -80,7 +80,7 @@ class AnalyticsEngine:
         weekly_metrics: List[WeeklyLeadTimeMetric] = []
         grouped = df_valid.groupby(["year", "week"], sort=True)
 
-        for (year, week_num), group in grouped:
+        for week_idx, ((year, iso_week_num), group) in enumerate(grouped, start=1):
             count = len(group)
             avg_sec = float(group["business_seconds"].mean())
             med_sec = float(group["business_seconds"].median())
@@ -108,9 +108,9 @@ class AnalyticsEngine:
                 typical_truck = "N/A"
 
             metric = WeeklyLeadTimeMetric(
-                week_number=int(week_num),
+                week_number=week_idx,
                 year=int(year),
-                label=f"Semana {week_num:02d} ({date_range})",
+                label=f"Semana {week_idx} ({date_range})",
                 date_range_str=date_range,
                 dispatched_count=count,
                 average_minutes=round(avg_min, 1),
@@ -120,6 +120,7 @@ class AnalyticsEngine:
                 min_formatted=min_fmt,
                 max_formatted=max_fmt,
                 typical_truck_time=typical_truck,
+                iso_week=int(iso_week_num),
             )
             weekly_metrics.append(metric)
 

@@ -1132,17 +1132,22 @@ class LeadTimeApp(tk.Tk):
         selected_month = self.ana_month_combo.get().strip() or self.current_month_str
         chosen_filter = self.ana_hourly_week_filter.get().strip()
 
-        week_num = None
+        iso_week_to_filter = None
         if "Semana" in chosen_filter:
             try:
                 parts = chosen_filter.split()
                 if len(parts) >= 2 and parts[1].isdigit():
-                    week_num = int(parts[1])
+                    w_num = int(parts[1])
+                    matching_m = next((m for m in self.current_weekly_metrics if m.week_number == w_num), None)
+                    if matching_m and matching_m.iso_week > 0:
+                        iso_week_to_filter = matching_m.iso_week
+                    else:
+                        iso_week_to_filter = w_num
             except Exception:
-                week_num = None
+                iso_week_to_filter = None
 
         self.current_hourly_metrics = self.analytics_engine.compute_hourly_volume_distribution(
-            selected_month, week_filter=week_num
+            selected_month, week_filter=iso_week_to_filter
         )
         self._render_hourly_metrics()
         insight_txt = self.analytics_engine.get_hourly_summary_insights(self.current_hourly_metrics)
@@ -1197,7 +1202,9 @@ class LeadTimeApp(tk.Tk):
             self.lbl_ana_comp_summary.config(text="")
 
         # 3. Populate hourly week filter
-        filter_options = ["Todas as Semanas do Mês"] + [f"Semana {m.week_number}" for m in self.current_weekly_metrics]
+        filter_options = ["Todas as Semanas do Mês"] + [
+            f"Semana {m.week_number} ({m.date_range_str})" for m in self.current_weekly_metrics
+        ]
         self.ana_hourly_week_filter["values"] = filter_options
         self.ana_hourly_week_filter.current(0)
 
