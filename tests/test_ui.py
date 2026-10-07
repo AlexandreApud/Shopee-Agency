@@ -15,26 +15,30 @@ class TestUIComponents(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # Verify Tkinter display is available and initialize single test app fixture
         try:
-            cls.root = tk.Tk()
-            cls.root.withdraw()
+            with patch("ui.app_window.PortalSyncer"), patch("ui.app_window.PackageRepository"):
+                cls.app = LeadTimeApp()
+                cls.app.withdraw()
+            cls.tk_available = True
         except Exception:
-            cls.root = None
+            cls.app = None
+            cls.tk_available = False
 
     @classmethod
     def tearDownClass(cls):
-        if cls.root is not None:
+        if getattr(cls, "app", None) is not None:
             try:
-                cls.root.destroy()
+                cls.app.destroy()
             except Exception:
                 pass
 
     def test_scrollable_frame_creation(self):
         """Tests that ScrollableFrame initializes canvas, scrollbar, and inner frame properly."""
-        if self.root is None:
+        if not self.tk_available or self.app is None:
             self.skipTest("Tkinter display not available in this environment")
 
-        frame = ScrollableFrame(self.root)
+        frame = ScrollableFrame(self.app)
         self.assertIsNotNone(frame.canvas)
         self.assertIsNotNone(frame.scrollbar)
         self.assertIsNotNone(frame.scrollable_content)
@@ -45,52 +49,62 @@ class TestUIComponents(unittest.TestCase):
         frame.bind_mousewheel(lbl)
         frame.destroy()
 
-    @patch("ui.app_window.PortalSyncer")
-    @patch("ui.app_window.PackageRepository")
-    def test_app_session_detection_mocked(self, mock_repo, mock_syncer):
+    def test_app_session_detection_mocked(self):
         """Tests that LeadTimeApp sets status badge according to has_shopee_session."""
-        if self.root is None:
+        if not self.tk_available or self.app is None:
             self.skipTest("Tkinter display not available in this environment")
 
-        mock_instance = mock_syncer.return_value
-        mock_instance.has_shopee_session.return_value = True
+        with patch.object(self.app.syncer, "has_shopee_session", return_value=True):
+            self.assertTrue(self.app.refresh_session_status())
+            self.assertIn("Conectado", self.app.lbl_session_status.cget("text"))
 
-        app = LeadTimeApp()
-        app.withdraw()
+        with patch.object(self.app.syncer, "has_shopee_session", return_value=False):
+            self.assertFalse(self.app.refresh_session_status())
+            self.assertIn("Pendente", self.app.lbl_session_status.cget("text"))
 
-        self.assertTrue(app.refresh_session_status())
-        self.assertIn("Conectado", app.lbl_session_status.cget("text"))
-
-        # Test toggling to disconnected
-        mock_instance.has_shopee_session.return_value = False
-        self.assertFalse(app.refresh_session_status())
-        self.assertIn("Pendente", app.lbl_session_status.cget("text"))
-
-        app.destroy()
-
-    @patch("ui.app_window.PortalSyncer")
-    @patch("ui.app_window.PackageRepository")
-    def test_tab_analytics_initialization(self, mock_repo, mock_syncer):
+    def test_tab_analytics_initialization(self):
         """Tests that Tab 3 (Analytics) initializes controls, tabs, and renders widgets correctly."""
-        if self.root is None:
+        if not self.tk_available or self.app is None:
             self.skipTest("Tkinter display not available in this environment")
-
-        app = LeadTimeApp()
-        app.withdraw()
 
         # Check Tab 3 existence in notebook
-        tab_names = [app.notebook.tab(i, "text") for i in range(app.notebook.index("end"))]
+        tab_names = [self.app.notebook.tab(i, "text") for i in range(self.app.notebook.index("end"))]
         self.assertTrue(any("Semanal" in name for name in tab_names))
 
         # Check Tab 3 UI widgets
-        self.assertIsNotNone(app.ana_month_combo)
-        self.assertIsNotNone(app.ana_weeks_container)
-        self.assertIsNotNone(app.ana_combo_week_a)
-        self.assertIsNotNone(app.ana_combo_week_b)
-        self.assertIsNotNone(app.ana_hourly_card)
-        self.assertIsNotNone(app.ana_hourly_week_filter)
+        self.assertIsNotNone(self.app.ana_month_combo)
+        self.assertIsNotNone(self.app.ana_weeks_container)
+        self.assertIsNotNone(self.app.ana_combo_week_a)
+        self.assertIsNotNone(self.app.ana_combo_week_b)
+        self.assertIsNotNone(self.app.ana_hourly_card)
+        self.assertIsNotNone(self.app.ana_hourly_week_filter)
 
-        app.destroy()
+    def test_sameday_widgets_initialization(self):
+        """Tests that Sameday widgets across Tab 1, Tab 2, and Tab 3 are properly initialized and rendered."""
+        if not self.tk_available or self.app is None:
+            self.skipTest("Tkinter display not available in this environment")
+
+        # Tab 1 Hero card widgets
+        self.assertIsNotNone(self.app.cur_lbl_sameday_value)
+        self.assertIsNotNone(self.app.cur_lbl_sameday_points_badge)
+        self.assertIsNotNone(self.app.cur_lbl_sameday_tier_desc)
+        self.assertIsNotNone(self.app.cur_lbl_sameday_details)
+
+        # Tab 2 History widgets
+        self.assertIsNotNone(self.app.hist_lbl_sameday_value)
+        self.assertIsNotNone(self.app.hist_lbl_sameday_points_badge)
+        self.assertIsNotNone(self.app.hist_lbl_sameday_tier_desc)
+        self.assertIsNotNone(self.app.hist_lbl_sameday_details)
+
+        # Tab 3 Sameday Section widgets
+        self.assertIsNotNone(self.app.ana_sameday_card)
+        self.assertIsNotNone(self.app.lbl_ana_sameday_month_stat)
+        self.assertIsNotNone(self.app.lbl_ana_sameday_month_detail)
+        self.assertIsNotNone(self.app.ana_sameday_rows_frame)
+
+        # Tab 3 label check
+        tab_names = [self.app.notebook.tab(i, "text") for i in range(self.app.notebook.index("end"))]
+        self.assertTrue(any("Sameday" in name for name in tab_names))
 
 
 if __name__ == "__main__":

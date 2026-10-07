@@ -31,6 +31,7 @@ from services import (
     ExcelExporter,
     PortalSyncer,
     AnalyticsEngine,
+    SamedayCalculator,
 )
 from services.monthly_engine import MonthlyEngine
 from database.repository import PackageRepository
@@ -40,6 +41,8 @@ from models import (
     WeeklyLeadTimeMetric,
     HourlyVolumeMetric,
     WeeklyComparisonSummary,
+    DailySamedayMetric,
+    MonthlySamedaySummary,
 )
 
 
@@ -134,6 +137,7 @@ class LeadTimeApp(tk.Tk):
 
         self.current_weekly_metrics: List[WeeklyLeadTimeMetric] = []
         self.current_hourly_metrics: List[HourlyVolumeMetric] = []
+        self.current_sameday_summary: Optional[MonthlySamedaySummary] = None
 
         self.current_month_str = datetime.now().strftime("%Y-%m")
 
@@ -327,10 +331,10 @@ class LeadTimeApp(tk.Tk):
         self.notebook.add(self.tab_history_container, text="📅  Histórico de Meses Anteriores")
         self._build_history_tab(self.tab_history)
 
-        # Tab 3: Relatórios: Semanal & Horários
+        # Tab 3: Relatórios: Semanal, Horários & Sameday
         self.tab_analytics_container = ScrollableFrame(self.notebook, bg="#F8FAFC")
         self.tab_analytics = self.tab_analytics_container.scrollable_content
-        self.notebook.add(self.tab_analytics_container, text="📈  Relatórios: Semanal & Horários")
+        self.notebook.add(self.tab_analytics_container, text="📈  Relatórios: Semanal, Horários & Sameday")
         self._build_analytics_tab(self.tab_analytics)
 
         # Make sure scrollwheel works on inner controls
@@ -550,6 +554,93 @@ class LeadTimeApp(tk.Tk):
         )
         self.cur_lbl_ops_footer.pack(anchor="w")
 
+        # 6. Sameday Fulfillment Hero Card (Regra Oficial Shopee SPX)
+        lbl_sameday = tk.Label(
+            parent,
+            text="APURAÇÃO SAMEDAY (EXPEDIR NO MESMO DIA - REGRA OFICIAL SHOPEE)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="#F8FAFC",
+        )
+        lbl_sameday.pack(anchor="w", padx=10, pady=(4, 4))
+
+        same_card = tk.Frame(parent, bg="#FFFFFF", bd=1, relief="solid", highlightbackground="#E2E8F0", highlightthickness=1)
+        same_card.pack(fill="x", padx=10, pady=(0, 10))
+
+        same_top = tk.Frame(same_card, bg="#059669", height=3)
+        same_top.pack(fill="x", side="top")
+
+        same_inner = tk.Frame(same_card, bg="#FFFFFF", padx=16, pady=12)
+        same_inner.pack(fill="x")
+
+        s_title_row = tk.Frame(same_inner, bg="#FFFFFF")
+        s_title_row.pack(fill="x")
+
+        tk.Label(
+            s_title_row,
+            text="PERCENTUAL DE PACOTES RECEBIDOS E EXPEDIDOS NA MESMA DATA",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FFFFFF",
+            fg="#64748B",
+        ).pack(side="left")
+
+        self.cur_lbl_sameday_points_badge = tk.Label(
+            s_title_row,
+            text="-- pontos",
+            font=("Segoe UI", 9, "bold"),
+            bg="#ECFDF5",
+            fg="#065F46",
+            padx=10,
+            pady=3,
+            relief="solid",
+            bd=1,
+        )
+        self.cur_lbl_sameday_points_badge.pack(side="right")
+
+        s_val_row = tk.Frame(same_inner, bg="#FFFFFF")
+        s_val_row.pack(fill="x", pady=(2, 2))
+
+        self.cur_lbl_sameday_value = tk.Label(
+            s_val_row,
+            text="--%",
+            font=("Segoe UI", 26, "bold"),
+            bg="#FFFFFF",
+            fg="#059669",
+        )
+        self.cur_lbl_sameday_value.pack(side="left")
+
+        self.cur_lbl_sameday_tier_desc = tk.Label(
+            s_val_row,
+            text="Aguardando dados...",
+            font=("Segoe UI", 10, "bold"),
+            bg="#FFFFFF",
+            fg="#334155",
+            padx=12,
+        )
+        self.cur_lbl_sameday_tier_desc.pack(side="left", fill="y")
+
+        self.cur_lbl_sameday_details = tk.Label(
+            same_inner,
+            text="Taxa apurada sobre o total de pacotes expedidos no dia (Domingos e feriados nacionais não pontuam).",
+            font=("Segoe UI", 8),
+            bg="#FFFFFF",
+            fg="#64748B",
+        )
+        self.cur_lbl_sameday_details.pack(anchor="w")
+
+        b_same_sub = tk.Frame(same_card, bg="#F8FAFC", bd=1, relief="solid")
+        b_same_sub.pack(fill="x", side="bottom")
+
+        tk.Label(
+            b_same_sub,
+            text="Régua de Pontuação Shopee:  ≥ 97%: 16 pts (Máximo)  |  ≥ 93%: 12 pts  |  ≥ 90%: 10 pts (Mínimo)  |  < 90%: 0 pts",
+            font=("Segoe UI", 8, "bold"),
+            bg="#F8FAFC",
+            fg="#475569",
+            padx=14,
+            pady=6,
+        ).pack(anchor="w")
+
     # =========================================================================
     # TAB 2: HISTORICAL PAST MONTHS (HISTÓRICO DE MESES ANTERIORES)
     # =========================================================================
@@ -694,6 +785,93 @@ class LeadTimeApp(tk.Tk):
         )
         self.hist_lbl_lead_details.pack(anchor="w")
 
+        # Historical Sameday Fulfillment Card (Regra Oficial Shopee SPX)
+        lbl_hist_sameday = tk.Label(
+            parent,
+            text="APURAÇÃO SAMEDAY DO MÊS CONSULTADO (REGRA OFICIAL SHOPEE)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="#F8FAFC",
+        )
+        lbl_hist_sameday.pack(anchor="w", padx=10, pady=(4, 4))
+
+        hist_same_card = tk.Frame(parent, bg="#FFFFFF", bd=1, relief="solid", highlightbackground="#E2E8F0", highlightthickness=1)
+        hist_same_card.pack(fill="x", padx=10, pady=(0, 10))
+
+        h_same_top = tk.Frame(hist_same_card, bg="#059669", height=3)
+        h_same_top.pack(fill="x", side="top")
+
+        h_same_body = tk.Frame(hist_same_card, bg="#FFFFFF", padx=16, pady=10)
+        h_same_body.pack(fill="x")
+
+        hs_title_row = tk.Frame(h_same_body, bg="#FFFFFF")
+        hs_title_row.pack(fill="x")
+
+        tk.Label(
+            hs_title_row,
+            text="PERCENTUAL DE PACOTES RECEBIDOS E EXPEDIDOS NA MESMA DATA",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FFFFFF",
+            fg="#64748B",
+        ).pack(side="left")
+
+        self.hist_lbl_sameday_points_badge = tk.Label(
+            hs_title_row,
+            text="-- pontos",
+            font=("Segoe UI", 9, "bold"),
+            bg="#ECFDF5",
+            fg="#065F46",
+            padx=10,
+            pady=3,
+            relief="solid",
+            bd=1,
+        )
+        self.hist_lbl_sameday_points_badge.pack(side="right")
+
+        hs_val_row = tk.Frame(h_same_body, bg="#FFFFFF")
+        hs_val_row.pack(fill="x", pady=(2, 2))
+
+        self.hist_lbl_sameday_value = tk.Label(
+            hs_val_row,
+            text="--%",
+            font=("Segoe UI", 24, "bold"),
+            bg="#FFFFFF",
+            fg="#059669",
+        )
+        self.hist_lbl_sameday_value.pack(side="left")
+
+        self.hist_lbl_sameday_tier_desc = tk.Label(
+            hs_val_row,
+            text="Aguardando consulta...",
+            font=("Segoe UI", 10, "bold"),
+            bg="#FFFFFF",
+            fg="#334155",
+            padx=12,
+        )
+        self.hist_lbl_sameday_tier_desc.pack(side="left", fill="y")
+
+        self.hist_lbl_sameday_details = tk.Label(
+            h_same_body,
+            text="Taxa apurada sobre o total de pacotes expedidos no dia (Domingos e feriados não pontuam).",
+            font=("Segoe UI", 8),
+            bg="#FFFFFF",
+            fg="#64748B",
+        )
+        self.hist_lbl_sameday_details.pack(anchor="w")
+
+        h_b_same_sub = tk.Frame(hist_same_card, bg="#F8FAFC", bd=1, relief="solid")
+        h_b_same_sub.pack(fill="x", side="bottom")
+
+        tk.Label(
+            h_b_same_sub,
+            text="Régua de Pontuação Shopee:  ≥ 97%: 16 pts (Máximo)  |  ≥ 93%: 12 pts  |  ≥ 90%: 10 pts (Mínimo)  |  < 90%: 0 pts",
+            font=("Segoe UI", 8, "bold"),
+            bg="#F8FAFC",
+            fg="#475569",
+            padx=14,
+            pady=6,
+        ).pack(anchor="w")
+
         self._refresh_history_months_dropdown()
 
     # =========================================================================
@@ -745,7 +923,7 @@ class LeadTimeApp(tk.Tk):
 
         btn_ana_export = ttk.Button(
             c_top,
-            text="📥 Exportar Relatório Excel (2 Abas)",
+            text="📥 Exportar Relatório Analítico (3 Abas)",
             style="Sync.TButton",
             command=self._handle_export_analytics_excel,
         )
@@ -956,6 +1134,109 @@ class LeadTimeApp(tk.Tk):
         )
         self.lbl_ana_insight.pack(anchor="w")
 
+        # 4. Section 3: Sameday Scorecard & Daily Audit (Regra Oficial Shopee SPX)
+        sec3_header = tk.Frame(parent, bg="#F8FAFC")
+        sec3_header.pack(fill="x", padx=10, pady=(10, 4))
+
+        tk.Label(
+            sec3_header,
+            text="🎯 APURAÇÃO SAMEDAY (EXPEDIÇÃO NO MESMO DIA - REGRA OFICIAL SHOPEE SPX)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        tk.Label(
+            sec3_header,
+            text="Fórmula Oficial Shopee: Sameday = (Expedidos no mesmo dia ÷ Total expedido no dia) × 100. Domingos e feriados nacionais não pontuam.",
+            font=("Segoe UI", 8),
+            fg="#64748B",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        # Container for Sameday Section
+        self.ana_sameday_card = tk.Frame(
+            parent,
+            bg="#FFFFFF",
+            bd=1,
+            relief="solid",
+            highlightbackground="#E2E8F0",
+            highlightthickness=1,
+        )
+        self.ana_sameday_card.pack(fill="x", padx=10, pady=(0, 16))
+
+        same_accent = tk.Frame(self.ana_sameday_card, bg="#10B981", height=3)
+        same_accent.pack(fill="x", side="top")
+
+        same_body = tk.Frame(self.ana_sameday_card, bg="#FFFFFF", padx=14, pady=10)
+        same_body.pack(fill="x")
+
+        # Scale Banner
+        scale_banner = tk.Frame(same_body, bg="#F0FDF4", bd=1, relief="solid", highlightbackground="#86EFAC", padx=10, pady=8)
+        scale_banner.pack(fill="x", pady=(0, 10))
+
+        tk.Label(
+            scale_banner,
+            text="🏆 Régua Oficial de Pontuação Shopee SPX:",
+            font=("Segoe UI", 9, "bold"),
+            bg="#F0FDF4",
+            fg="#166534",
+        ).pack(side="left", padx=(0, 10))
+
+        scale_badges = [
+            ("≥ 97%: 16 pts (Máxima)", "#065F46", "#D1FAE5"),
+            ("≥ 93%: 12 pts (Alta)", "#1E40AF", "#DBEAFE"),
+            ("≥ 90%: 10 pts (Mínima)", "#92400E", "#FEF3C7"),
+            ("< 90%: 0 pts (Abaixo)", "#991B1B", "#FEE2E2"),
+        ]
+        for badge_text, badge_fg, badge_bg in scale_badges:
+            tk.Label(
+                scale_banner,
+                text=badge_text,
+                font=("Segoe UI", 8, "bold"),
+                bg=badge_bg,
+                fg=badge_fg,
+                padx=8,
+                pady=2,
+                relief="solid",
+                bd=1,
+            ).pack(side="left", padx=4)
+
+        # Monthly summary banner inside Sameday card
+        self.ana_sameday_summary_bar = tk.Frame(same_body, bg="#F8FAFC", bd=1, relief="solid", highlightbackground="#E2E8F0", padx=12, pady=8)
+        self.ana_sameday_summary_bar.pack(fill="x", pady=(0, 10))
+
+        self.lbl_ana_sameday_month_title = tk.Label(
+            self.ana_sameday_summary_bar,
+            text="Resumo Sameday do Mês:",
+            font=("Segoe UI", 9, "bold"),
+            bg="#F8FAFC",
+            fg="#0F172A",
+        )
+        self.lbl_ana_sameday_month_title.pack(side="left", padx=(0, 12))
+
+        self.lbl_ana_sameday_month_stat = tk.Label(
+            self.ana_sameday_summary_bar,
+            text="--% (0 pts)",
+            font=("Segoe UI", 11, "bold"),
+            bg="#F8FAFC",
+            fg="#059669",
+        )
+        self.lbl_ana_sameday_month_stat.pack(side="left", padx=(0, 12))
+
+        self.lbl_ana_sameday_month_detail = tk.Label(
+            self.ana_sameday_summary_bar,
+            text="",
+            font=("Segoe UI", 8),
+            bg="#F8FAFC",
+            fg="#475569",
+        )
+        self.lbl_ana_sameday_month_detail.pack(side="left")
+
+        # Container for daily rows table
+        self.ana_sameday_rows_frame = tk.Frame(same_body, bg="#FFFFFF")
+        self.ana_sameday_rows_frame.pack(fill="x", pady=(0, 4))
+
     def _render_weekly_metrics(self) -> None:
         """Dynamically populates weekly metric cards in the analytics tab."""
         for widget in self.ana_weeks_container.winfo_children():
@@ -1153,6 +1434,197 @@ class LeadTimeApp(tk.Tk):
         insight_txt = self.analytics_engine.get_hourly_summary_insights(self.current_hourly_metrics)
         self.lbl_ana_insight.config(text=insight_txt)
 
+    def _render_sameday_metrics(self) -> None:
+        """Renders the day-by-day table of Sameday metrics in Tab 3."""
+        for widget in self.ana_sameday_rows_frame.winfo_children():
+            widget.destroy()
+
+        if not self.current_sameday_summary or not self.current_sameday_summary.daily_metrics:
+            empty_lbl = tk.Label(
+                self.ana_sameday_rows_frame,
+                text="Nenhum dado de despacho de drop-off encontrado para o mês selecionado.",
+                font=("Segoe UI", 9),
+                bg="#FFFFFF",
+                fg="#64748B",
+                pady=8,
+            )
+            empty_lbl.pack(anchor="w")
+            self.lbl_ana_sameday_month_stat.config(text="--% (0 pts)", fg="#64748B")
+            self.lbl_ana_sameday_month_detail.config(text="")
+            return
+
+        summary = self.current_sameday_summary
+
+        if summary.overall_percentage >= 97.0:
+            stat_color = "#059669"
+        elif summary.overall_percentage >= 93.0:
+            stat_color = "#2563EB"
+        elif summary.overall_percentage >= 90.0:
+            stat_color = "#D97706"
+        else:
+            stat_color = "#DC2626"
+
+        self.lbl_ana_sameday_month_stat.config(
+            text=f"{summary.overall_percentage:.1f}% ({summary.overall_points} Pontos - {summary.tier_label})",
+            fg=stat_color,
+        )
+        self.lbl_ana_sameday_month_detail.config(
+            text=(
+                f"Expedidos no mesmo dia: {summary.total_sameday} de {summary.total_dispatched} un | "
+                f"Dias na meta: {summary.target_met_days_count} de {summary.eligible_days_count} dias apurados"
+            )
+        )
+
+        # Table Header
+        header_frame = tk.Frame(self.ana_sameday_rows_frame, bg="#0F172A", padx=6, pady=6)
+        header_frame.pack(fill="x", pady=(0, 2))
+
+        cols = [
+            ("Data", 12, "w"),
+            ("Dia da Semana", 14, "w"),
+            ("Total Saída", 11, "center"),
+            ("Mesmo Dia", 11, "center"),
+            ("Dias Ant.", 10, "center"),
+            ("% Sameday", 12, "center"),
+            ("Pontuação Shopee", 18, "center"),
+            ("Status / Observação", 24, "w"),
+        ]
+
+        for text, width, anchor in cols:
+            tk.Label(
+                header_frame,
+                text=text,
+                font=("Segoe UI", 8, "bold"),
+                bg="#0F172A",
+                fg="#FFFFFF",
+                width=width,
+                anchor=anchor,
+            ).pack(side="left", padx=2)
+
+        # Table Rows
+        for idx, dm in enumerate(summary.daily_metrics):
+            row_bg = "#FFFFFF" if idx % 2 == 0 else "#F8FAFC"
+            row_frame = tk.Frame(self.ana_sameday_rows_frame, bg=row_bg, padx=6, pady=4)
+            row_frame.pack(fill="x")
+
+            # Date
+            tk.Label(
+                row_frame,
+                text=dm.date_formatted,
+                font=("Segoe UI", 8, "bold" if dm.is_eligible else "normal"),
+                bg=row_bg,
+                fg="#0F172A" if dm.is_eligible else "#94A3B8",
+                width=12,
+                anchor="w",
+            ).pack(side="left", padx=2)
+
+            # Weekday
+            tk.Label(
+                row_frame,
+                text=dm.weekday_name,
+                font=("Segoe UI", 8),
+                bg=row_bg,
+                fg="#475569" if dm.is_eligible else "#94A3B8",
+                width=14,
+                anchor="w",
+            ).pack(side="left", padx=2)
+
+            # Total dispatched
+            tk.Label(
+                row_frame,
+                text=str(dm.total_dispatched),
+                font=("Segoe UI", 8, "bold"),
+                bg=row_bg,
+                fg="#0F172A",
+                width=11,
+                anchor="center",
+            ).pack(side="left", padx=2)
+
+            # Sameday count
+            tk.Label(
+                row_frame,
+                text=str(dm.sameday_count),
+                font=("Segoe UI", 8),
+                bg=row_bg,
+                fg="#059669" if dm.sameday_count > 0 else "#64748B",
+                width=11,
+                anchor="center",
+            ).pack(side="left", padx=2)
+
+            # Prior days count
+            tk.Label(
+                row_frame,
+                text=str(dm.prior_days_count),
+                font=("Segoe UI", 8),
+                bg=row_bg,
+                fg="#DC2626" if dm.prior_days_count > 0 else "#64748B",
+                width=10,
+                anchor="center",
+            ).pack(side="left", padx=2)
+
+            # Percentage
+            pct_text = f"{dm.sameday_percentage:.1f}%"
+            tk.Label(
+                row_frame,
+                text=pct_text,
+                font=("Segoe UI", 8, "bold"),
+                bg=row_bg,
+                fg=stat_color if dm.is_eligible else "#94A3B8",
+                width=12,
+                anchor="center",
+            ).pack(side="left", padx=2)
+
+            # Points badge
+            if not dm.is_eligible:
+                p_text = "0 pts (Não pontua)"
+                p_bg = "#F1F5F9"
+                p_fg = "#64748B"
+            elif dm.points == 16:
+                p_text = "16 pts (Máxima)"
+                p_bg = "#ECFDF5"
+                p_fg = "#065F46"
+            elif dm.points == 12:
+                p_text = "12 pts (Alta)"
+                p_bg = "#EFF6FF"
+                p_fg = "#1E40AF"
+            elif dm.points == 10:
+                p_text = "10 pts (Mínima)"
+                p_bg = "#FFFBEB"
+                p_fg = "#92400E"
+            else:
+                p_text = "0 pts (Abaixo)"
+                p_bg = "#FEF2F2"
+                p_fg = "#991B1B"
+
+            p_badge = tk.Label(
+                row_frame,
+                text=p_text,
+                font=("Segoe UI", 7, "bold"),
+                bg=p_bg,
+                fg=p_fg,
+                width=18,
+                relief="solid",
+                bd=1,
+                padx=4,
+                pady=1,
+            )
+            p_badge.pack(side="left", padx=2)
+
+            # Status Note
+            obs_text = dm.status_note if dm.status_note else (dm.tier_label if dm.is_eligible else "")
+            tk.Label(
+                row_frame,
+                text=obs_text,
+                font=("Segoe UI", 7),
+                bg=row_bg,
+                fg="#64748B",
+                width=24,
+                anchor="w",
+            ).pack(side="left", padx=2)
+
+        # Bind scrollwheel
+        self.tab_analytics_container.bind_mousewheel(self.ana_sameday_rows_frame)
+
     def _refresh_analytics_dropdowns(self) -> None:
         """Refreshes available months and loads initial analytics metrics."""
         all_months = self.monthly_engine.get_available_months()
@@ -1214,6 +1686,10 @@ class LeadTimeApp(tk.Tk):
         insight_txt = self.analytics_engine.get_hourly_summary_insights(self.current_hourly_metrics)
         self.lbl_ana_insight.config(text=insight_txt)
 
+        # 5. Sameday scorecard & audit
+        self.current_sameday_summary = self.analytics_engine.compute_sameday_summary(selected_month)
+        self._render_sameday_metrics()
+
     def _handle_compare_weeks(self) -> None:
         """Compares two selected weeks and displays the delta variance and tactical summary."""
         val_a = self.ana_combo_week_a.get().strip()
@@ -1258,20 +1734,23 @@ class LeadTimeApp(tk.Tk):
         self.lbl_ana_comp_summary.config(text=comp.summary_text)
 
     def _handle_export_analytics_excel(self) -> None:
-        """Exports the weekly lead time and hourly distribution into a styled 2-sheet Excel report."""
+        """Exports the weekly lead time, hourly distribution, and Sameday daily audit into a styled 3-sheet Excel report."""
         selected_month = self.ana_month_combo.get().strip() or self.current_month_str
 
-        if not self.current_weekly_metrics and not self.current_hourly_metrics:
+        if not self.current_weekly_metrics and not self.current_hourly_metrics and not self.current_sameday_summary:
             messagebox.showwarning("Aviso", "Nenhum dado analítico disponível para exportar no mês selecionado.")
             return
 
         try:
             out_file = self.exporter.export_analytics_report(
-                selected_month, self.current_weekly_metrics, self.current_hourly_metrics
+                selected_month,
+                self.current_weekly_metrics,
+                self.current_hourly_metrics,
+                sameday_summary=self.current_sameday_summary,
             )
             messagebox.showinfo(
                 "Exportação Concluída",
-                f"Relatório Analítico de Lead Time Semanal e Curva Horária exportado com sucesso!\n\nArquivo:\n{out_file}",
+                f"Relatório Analítico de Lead Time Semanal, Curva Horária e Apuração Sameday exportado com sucesso!\n\nArquivo:\n{out_file}",
             )
             os.startfile(out_file)
         except Exception as exc:
@@ -1401,6 +1880,40 @@ class LeadTimeApp(tk.Tk):
             self.cur_lbl_lead_value.config(text="--:--:--")
             self.cur_lbl_lead_details.config(text="Nenhum pacote despachado no mês atual ainda.")
 
+        # Sameday fulfillment metrics (Regra Oficial Shopee SPX)
+        cur_sameday = self.analytics_engine.compute_sameday_summary(self.current_month_str)
+        if cur_sameday.total_dispatched > 0:
+            self.cur_lbl_sameday_value.config(text=f"{cur_sameday.overall_percentage:.1f}%")
+            self.cur_lbl_sameday_points_badge.config(
+                text=f"{cur_sameday.overall_points} Pontos ({cur_sameday.tier_label})"
+            )
+            if cur_sameday.overall_percentage >= 97.0:
+                b_bg, b_fg, v_fg = "#ECFDF5", "#065F46", "#059669"
+            elif cur_sameday.overall_percentage >= 93.0:
+                b_bg, b_fg, v_fg = "#EFF6FF", "#1E40AF", "#2563EB"
+            elif cur_sameday.overall_percentage >= 90.0:
+                b_bg, b_fg, v_fg = "#FFFBEB", "#92400E", "#D97706"
+            else:
+                b_bg, b_fg, v_fg = "#FEF2F2", "#991B1B", "#DC2626"
+
+            self.cur_lbl_sameday_points_badge.config(bg=b_bg, fg=b_fg)
+            self.cur_lbl_sameday_value.config(fg=v_fg)
+            self.cur_lbl_sameday_tier_desc.config(
+                text=f"Meta: {cur_sameday.tier_label} | {cur_sameday.target_met_days_count} de {cur_sameday.eligible_days_count} dias atingiram meta",
+                fg=b_fg,
+            )
+            self.cur_lbl_sameday_details.config(
+                text=(
+                    f"Taxa acumulada: {cur_sameday.total_sameday} pacotes no mesmo dia de "
+                    f"{cur_sameday.total_dispatched} expedidos em dias elegíveis ({cur_sameday.eligible_days_count} dias apurados)."
+                )
+            )
+        else:
+            self.cur_lbl_sameday_value.config(text="--%", fg="#94A3B8")
+            self.cur_lbl_sameday_points_badge.config(text="-- pontos", bg="#F1F5F9", fg="#64748B")
+            self.cur_lbl_sameday_tier_desc.config(text="Nenhum pacote despachado em dias elegíveis neste mês.", fg="#64748B")
+            self.cur_lbl_sameday_details.config(text="A apuração é calculada sobre os pacotes expedidos em dias úteis (Seg-Sáb).")
+
     def _refresh_history_months_dropdown(self) -> None:
         """Populates the history combobox with past months from SQLite."""
         all_months = self.monthly_engine.get_available_months()
@@ -1459,6 +1972,40 @@ class LeadTimeApp(tk.Tk):
         else:
             self.hist_lbl_lead_value.config(text="--:--:--")
             self.hist_lbl_lead_details.config(text="Sem pacotes de drop-off despachados neste mês.")
+
+        # Historical Sameday fulfillment metrics (Regra Oficial Shopee SPX)
+        hist_sameday = self.analytics_engine.compute_sameday_summary(selected_month)
+        if hist_sameday.total_dispatched > 0:
+            self.hist_lbl_sameday_value.config(text=f"{hist_sameday.overall_percentage:.1f}%")
+            self.hist_lbl_sameday_points_badge.config(
+                text=f"{hist_sameday.overall_points} Pontos ({hist_sameday.tier_label})"
+            )
+            if hist_sameday.overall_percentage >= 97.0:
+                hb_bg, hb_fg, hv_fg = "#ECFDF5", "#065F46", "#059669"
+            elif hist_sameday.overall_percentage >= 93.0:
+                hb_bg, hb_fg, hv_fg = "#EFF6FF", "#1E40AF", "#2563EB"
+            elif hist_sameday.overall_percentage >= 90.0:
+                hb_bg, hb_fg, hv_fg = "#FFFBEB", "#92400E", "#D97706"
+            else:
+                hb_bg, hb_fg, hv_fg = "#FEF2F2", "#991B1B", "#DC2626"
+
+            self.hist_lbl_sameday_points_badge.config(bg=hb_bg, fg=hb_fg)
+            self.hist_lbl_sameday_value.config(fg=hv_fg)
+            self.hist_lbl_sameday_tier_desc.config(
+                text=f"Meta: {hist_sameday.tier_label} | {hist_sameday.target_met_days_count} de {hist_sameday.eligible_days_count} dias atingiram meta",
+                fg=hb_fg,
+            )
+            self.hist_lbl_sameday_details.config(
+                text=(
+                    f"Taxa acumulada: {hist_sameday.total_sameday} pacotes no mesmo dia de "
+                    f"{hist_sameday.total_dispatched} expedidos em dias elegíveis ({hist_sameday.eligible_days_count} dias apurados)."
+                )
+            )
+        else:
+            self.hist_lbl_sameday_value.config(text="--%", fg="#94A3B8")
+            self.hist_lbl_sameday_points_badge.config(text="-- pontos", bg="#F1F5F9", fg="#64748B")
+            self.hist_lbl_sameday_tier_desc.config(text="Sem dados de despacho em dias elegíveis no mês.", fg="#64748B")
+            self.hist_lbl_sameday_details.config(text="A apuração é calculada sobre os pacotes expedidos em dias úteis (Seg-Sáb).")
 
     def _handle_export_history_month_excel(self) -> None:
         """Exports the selected past month to an Excel workbook."""

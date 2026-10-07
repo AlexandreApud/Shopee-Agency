@@ -144,3 +144,19 @@ LABEL_TIER4_REVENUE = "Faturamento Faixa 4 (R$ 0,50/unid)"
 LABEL_POOLED_POSTAGEM_REVENUE = "Faturamento Total (Postagens + Retiradas)"
 LABEL_TOTAL_REVENUE = "FATURAMENTO TOTAL ESTIMADO (R$)"
 LABEL_AVG_TICKET = "Ticket Médio por Pacote (R$)"
+
+# --- Sameday Operational Scorecard (Shopee SPX) ---
+COL_SAMEDAY_STATUS = "Sameday (Mesmo Dia)"
+
+SAMEDAY_STATUS_YES = "Sim"
+SAMEDAY_STATUS_NO = "Não"
+SAMEDAY_STATUS_PENDING = "Pendente"
+
+SAMEDAY_TIER_GOLD_MIN = 97.0    # >= 97% -> 16 pontos (Meta Máxima)
+SAMEDAY_TIER_SILVER_MIN = 93.0  # >= 93% -> 12 pontos (Meta Alta)
+SAMEDAY_TIER_BRONZE_MIN = 90.0  # >= 90% -> 10 pontos (Meta Mínima)
+
+SAMEDAY_POINTS_GOLD = 16
+SAMEDAY_POINTS_SILVER = 12
+SAMEDAY_POINTS_BRONZE = 10
+SAMEDAY_POINTS_NONE = 0

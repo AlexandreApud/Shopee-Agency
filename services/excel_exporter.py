@@ -272,9 +272,10 @@ class ExcelExporter:
         reference_month: Optional[str],
         weekly_metrics: list,
         hourly_metrics: list,
+        sameday_summary: Optional[Any] = None,
     ) -> Path:
         """
-        Exports weekly lead time metrics and hourly volume distribution into a formatted Excel report.
+        Exports weekly lead time metrics, hourly volume distribution, and Sameday scorecard into Excel.
         """
         month_tag = reference_month.replace("-", "_") if reference_month else "Consolidado"
         filename = f"Relatorio_Analitico_Shopee_{month_tag}.xlsx"
@@ -289,6 +290,7 @@ class ExcelExporter:
         peak_fill = PatternFill(start_color="FFF3E0", end_color="FFF3E0", fill_type="solid")
         peak_font = Font(name="Calibri", size=11, bold=True, color="E65100")
         regular_font = Font(name="Calibri", size=11)
+        bold_font = Font(name="Calibri", size=11, bold=True)
         thin_border = Border(
             left=Side(style="thin", color="D9D9D9"),
             right=Side(style="thin", color="D9D9D9"),
@@ -381,7 +383,94 @@ class ExcelExporter:
         for col, w in [("A", 24), ("B", 20), ("C", 20), ("D", 32)]:
             ws_hour.column_dimensions[col].width = w
 
+        # Sheet 3: Sameday Scorecard (Daily Performance & Points)
+        if sameday_summary and hasattr(sameday_summary, "daily_metrics") and sameday_summary.daily_metrics:
+            ws_same = wb.create_sheet(title="Sameday_Diario")
+            ws_same["A1"] = f"Apuração Sameday - Expedir no Mesmo Dia ({reference_month or 'Geral'})"
+            ws_same["A1"].font = title_font
+            ws_same["A2"] = "Regra Oficial Shopee SPX: mede o percentual de pacotes recebidos e expedidos na mesma data"
+            ws_same["A2"].font = sub_font
+
+            # Summary metrics banner
+            ws_same.cell(row=4, column=1, value="Taxa Sameday Geral:").font = header_font
+            ws_same.cell(row=4, column=1).fill = header_fill
+            ws_same.cell(row=4, column=2, value=f"{sameday_summary.overall_percentage:.1f}%").font = bold_font
+            ws_same.cell(row=4, column=2).border = thin_border
+
+            ws_same.cell(row=4, column=3, value="Pontuação Oficial Shopee:").font = header_font
+            ws_same.cell(row=4, column=3).fill = header_fill
+            ws_same.cell(row=4, column=4, value=f"{sameday_summary.overall_points} pontos").font = bold_font
+            ws_same.cell(row=4, column=4).border = thin_border
+
+            ws_same.cell(row=4, column=5, value="Classificação / Faixa:").font = header_font
+            ws_same.cell(row=4, column=5).fill = header_fill
+            ws_same.cell(row=4, column=6, value=sameday_summary.tier_label).font = bold_font
+            ws_same.cell(row=4, column=6).border = thin_border
+
+            # Headers for daily table
+            headers_same = [
+                "Data da Expedição",
+                "Dia da Semana",
+                "Total Expedido no Dia",
+                "No Mesmo Dia (Sameday)",
+                "Dias Anteriores",
+                "Taxa Sameday (%)",
+                "Pontuação Shopee",
+                "Status da Meta",
+                "Observação",
+            ]
+            curr_row = 6
+            for col_idx, h in enumerate(headers_same, start=1):
+                cell = ws_same.cell(row=curr_row, column=col_idx, value=h)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                cell.border = thin_border
+            curr_row += 1
+
+            for dm in sameday_summary.daily_metrics:
+                # Color coding per Shopee scorecard tiers
+                if dm.is_eligible:
+                    if dm.sameday_percentage >= 97.0:
+                        row_fill = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
+                        row_font = Font(name="Calibri", size=11, bold=True, color="1B5E20")
+                    elif dm.sameday_percentage >= 93.0:
+                        row_fill = PatternFill(start_color="E1F5FE", end_color="E1F5FE", fill_type="solid")
+                        row_font = Font(name="Calibri", size=11, bold=True, color="01579B")
+                    elif dm.sameday_percentage >= 90.0:
+                        row_fill = PatternFill(start_color="FFFDE7", end_color="FFFDE7", fill_type="solid")
+                        row_font = Font(name="Calibri", size=11, bold=True, color="F57F17")
+                    else:
+                        row_fill = PatternFill(start_color="FFEBEE", end_color="FFEBEE", fill_type="solid")
+                        row_font = Font(name="Calibri", size=11, bold=True, color="B71C1C")
+                else:
+                    row_fill = PatternFill(start_color="F5F5F5", end_color="F5F5F5", fill_type="solid")
+                    row_font = Font(name="Calibri", size=11, italic=True, color="757575")
+
+                vals = [
+                    dm.date_formatted,
+                    dm.weekday_name,
+                    dm.total_dispatched,
+                    dm.sameday_count,
+                    dm.prior_days_count,
+                    f"{dm.sameday_percentage:.1f}%",
+                    f"{dm.points} pontos" if dm.is_eligible else "0 pts (Não pontua)",
+                    dm.tier_label,
+                    dm.status_note or "Dia útil normal",
+                ]
+                for col_idx, v in enumerate(vals, start=1):
+                    c = ws_same.cell(row=curr_row, column=col_idx, value=v)
+                    c.border = thin_border
+                    c.alignment = Alignment(horizontal="center" if col_idx in [1, 3, 4, 5, 6, 7] else "left", vertical="center")
+                    c.fill = row_fill
+                    c.font = row_font
+                curr_row += 1
+
+            for col, w in [("A", 18), ("B", 18), ("C", 22), ("D", 24), ("E", 18), ("F", 18), ("G", 22), ("H", 32), ("I", 30)]:
+                ws_same.column_dimensions[col].width = w
+
         wb.save(target_path)
         wb.close()
         return target_path
+
 

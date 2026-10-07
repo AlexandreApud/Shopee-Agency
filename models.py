@@ -4,8 +4,8 @@ Encapsulates operational (Drop-off Lead Time) and pooled financial metrics.
 """
 
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Optional, Dict, Any
+from datetime import timedelta, date
+from typing import Optional, Dict, Any, List
 
 from config import (
     LABEL_TOTAL_PACKAGES_DROPOFF,
@@ -188,4 +188,41 @@ class WeeklyComparisonSummary:
     percent_change: float
     is_improvement: bool
     summary_text: str
+
+
+@dataclass(frozen=True)
+class DailySamedayMetric:
+    """
+    Data transfer object representing daily Sameday performance (Shopee scorecard).
+    Measures the percentage of packages received and dispatched on the same date.
+    Formula: sameday_packages / total_dispatched_packages * 100
+    """
+    dispatch_date: date
+    date_formatted: str
+    weekday_name: str
+    total_dispatched: int
+    sameday_count: int
+    prior_days_count: int
+    sameday_percentage: float
+    points: int
+    tier_label: str
+    is_eligible: bool
+    status_note: str = ""
+
+
+@dataclass(frozen=True)
+class MonthlySamedaySummary:
+    """
+    Data transfer object representing consolidated monthly Sameday metrics.
+    Aggregates performance across operational days and computes official Shopee SPX scorecard points.
+    """
+    total_dispatched: int
+    total_sameday: int
+    overall_percentage: float
+    overall_points: int
+    tier_label: str
+    eligible_days_count: int
+    target_met_days_count: int
+    daily_metrics: List[DailySamedayMetric]
+
 

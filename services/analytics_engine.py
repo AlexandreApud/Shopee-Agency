@@ -13,8 +13,11 @@ from models import (
     WeeklyLeadTimeMetric,
     HourlyVolumeMetric,
     WeeklyComparisonSummary,
+    DailySamedayMetric,
+    MonthlySamedaySummary,
 )
 from services.lead_time_calculator import LeadTimeCalculator
+from services.sameday_calculator import SamedayCalculator
 
 
 class AnalyticsEngine:
@@ -304,3 +307,35 @@ class AnalyticsEngine:
             "afternoon_pct": round(afternoon_pct, 1),
             "recommendation": rec,
         }
+
+    def compute_sameday_summary(
+        self, reference_month: Optional[str] = None
+    ) -> MonthlySamedaySummary:
+        """
+        Computes day-by-day and monthly consolidated Sameday performance and Shopee scorecard points.
+
+        :param reference_month: Optional 'YYYY-MM' month filter.
+        :return: MonthlySamedaySummary containing overall points and daily metrics.
+        """
+        if reference_month:
+            df = self.repository.get_month_dropoff_orders(reference_month)
+        else:
+            all_months = self.get_available_months()
+            frames = [self.repository.get_month_dropoff_orders(m) for m in all_months]
+            df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+        if df.empty:
+            return MonthlySamedaySummary(
+                total_dispatched=0,
+                total_sameday=0,
+                overall_percentage=0.0,
+                overall_points=0,
+                tier_label="Sem dados de expedição",
+                eligible_days_count=0,
+                target_met_days_count=0,
+                daily_metrics=[],
+            )
+
+        daily_metrics = SamedayCalculator.calculate_daily_metrics(df)
+        return SamedayCalculator.calculate_monthly_summary(daily_metrics)
+

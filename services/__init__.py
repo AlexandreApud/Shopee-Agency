@@ -12,6 +12,7 @@ from .excel_exporter import ExcelExporter
 from .monthly_engine import MonthlyEngine
 from .portal_syncer import PortalSyncer
 from .analytics_engine import AnalyticsEngine
+from .sameday_calculator import SamedayCalculator
 
 __all__ = [
     "BusinessCalendar",
@@ -26,5 +27,6 @@ __all__ = [
     "MonthlyEngine",
     "PortalSyncer",
     "AnalyticsEngine",
+    "SamedayCalculator",
 ]
 

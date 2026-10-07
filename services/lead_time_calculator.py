@@ -21,6 +21,10 @@ from config import (
     STATUS_PENDING,
     STATUS_INVALID_INBOUND,
     STATUS_NEGATIVE_DURATION,
+    COL_SAMEDAY_STATUS,
+    SAMEDAY_STATUS_YES,
+    SAMEDAY_STATUS_NO,
+    SAMEDAY_STATUS_PENDING,
 )
 from models import LeadTimeSummary
 from services.business_calendar import BusinessCalendar
@@ -119,6 +123,22 @@ class LeadTimeCalculator:
                 lambda s: self.format_timedelta(timedelta(seconds=int(s))) if pd.notna(s) else "N/A"
             )
         )
+
+        # 3. Sameday fulfillment status (same calendar date for inbound and outbound)
+        sameday_status_list = []
+        for _, row in enriched_df.iterrows():
+            t_in = row["_inbound_parsed"]
+            t_out = row["_outbound_parsed"]
+            if pd.isna(t_out):
+                sameday_status_list.append(SAMEDAY_STATUS_PENDING)
+            elif pd.isna(t_in):
+                sameday_status_list.append(SAMEDAY_STATUS_NO)
+            elif t_in.date() == t_out.date():
+                sameday_status_list.append(SAMEDAY_STATUS_YES)
+            else:
+                sameday_status_list.append(SAMEDAY_STATUS_NO)
+
+        enriched_df[COL_SAMEDAY_STATUS] = sameday_status_list
 
         # Aggregate metrics
         valid_mask = enriched_df[COL_PROCESSING_STATUS] == completed_label
