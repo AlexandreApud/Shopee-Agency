@@ -388,7 +388,7 @@ class ExcelExporter:
             ws_same = wb.create_sheet(title="Sameday_Diario")
             ws_same["A1"] = f"Apuração Sameday - Expedir no Mesmo Dia ({reference_month or 'Geral'})"
             ws_same["A1"].font = title_font
-            ws_same["A2"] = "Regra Oficial Shopee SPX: mede o percentual de pacotes recebidos e expedidos na mesma data"
+            ws_same["A2"] = "Regra Oficial Shopee SPX: mede o percentual de pacotes recebidos e expedidos na mesma data (Exclusivo Drop-off levado pelo caminhão; Retiradas de compradores não contam)"
             ws_same["A2"].font = sub_font
 
             # Summary metrics banner

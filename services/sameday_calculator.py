@@ -171,6 +171,13 @@ class SamedayCalculator:
         if not actual_in or not actual_out:
             return []
 
+        # Defensively exclude any collection / buyer pick-up orders if present in the DataFrame
+        for type_col in ["order_type", "Tag", "Tipo", "tipo"]:
+            if type_col in df_dropoff.columns:
+                df_dropoff = df_dropoff[
+                    ~df_dropoff[type_col].astype(str).str.lower().str.contains("collection|retirada", na=False)
+                ]
+
         # Filter strictly dispatched packages with valid outbound timestamp
         mask_dispatched = (
             df_dropoff[actual_out].notna()

@@ -621,7 +621,7 @@ class LeadTimeApp(tk.Tk):
 
         self.cur_lbl_sameday_details = tk.Label(
             same_inner,
-            text="Taxa apurada sobre o total de pacotes expedidos no dia (Domingos e feriados nacionais não pontuam).",
+            text="Apurado estritamente sobre Drop-off (Postagens e Devoluções levadas pelo caminhão). Retiradas de clientes não entram nesta apuração.",
             font=("Segoe UI", 8),
             bg="#FFFFFF",
             fg="#64748B",
@@ -852,7 +852,7 @@ class LeadTimeApp(tk.Tk):
 
         self.hist_lbl_sameday_details = tk.Label(
             h_same_body,
-            text="Taxa apurada sobre o total de pacotes expedidos no dia (Domingos e feriados não pontuam).",
+            text="Apurado estritamente sobre Drop-off (Postagens e Devoluções levadas pelo caminhão). Retiradas de clientes não entram nesta apuração.",
             font=("Segoe UI", 8),
             bg="#FFFFFF",
             fg="#64748B",
@@ -1148,7 +1148,7 @@ class LeadTimeApp(tk.Tk):
 
         tk.Label(
             sec3_header,
-            text="Fórmula Oficial Shopee: Sameday = (Expedidos no mesmo dia ÷ Total expedido no dia) × 100. Domingos e feriados nacionais não pontuam.",
+            text="Fórmula Oficial Shopee: Sameday = (Expedidos no mesmo dia ÷ Total expedido no dia) × 100. Válido exclusivamente para Drop-off (Postagens e Devoluções levadas pelo caminhão). Retiradas de compradores não contam.",
             font=("Segoe UI", 8),
             fg="#64748B",
             bg="#F8FAFC",
@@ -1470,7 +1470,7 @@ class LeadTimeApp(tk.Tk):
         )
         self.lbl_ana_sameday_month_detail.config(
             text=(
-                f"Expedidos no mesmo dia: {summary.total_sameday} de {summary.total_dispatched} un | "
+                f"Expedidos no mesmo dia: {summary.total_sameday} de {summary.total_dispatched} un (Drop-off despachados no caminhão) | "
                 f"Dias na meta: {summary.target_met_days_count} de {summary.eligible_days_count} dias apurados"
             )
         )
@@ -1905,7 +1905,7 @@ class LeadTimeApp(tk.Tk):
             self.cur_lbl_sameday_details.config(
                 text=(
                     f"Taxa acumulada: {cur_sameday.total_sameday} pacotes no mesmo dia de "
-                    f"{cur_sameday.total_dispatched} expedidos em dias elegíveis ({cur_sameday.eligible_days_count} dias apurados)."
+                    f"{cur_sameday.total_dispatched} despachados no caminhão (Postagens e Devoluções). Retiradas de compradores não contam."
                 )
             )
         else:
@@ -1998,7 +1998,7 @@ class LeadTimeApp(tk.Tk):
             self.hist_lbl_sameday_details.config(
                 text=(
                     f"Taxa acumulada: {hist_sameday.total_sameday} pacotes no mesmo dia de "
-                    f"{hist_sameday.total_dispatched} expedidos em dias elegíveis ({hist_sameday.eligible_days_count} dias apurados)."
+                    f"{hist_sameday.total_dispatched} despachados no caminhão (Postagens e Devoluções). Retiradas de compradores não contam."
                 )
             )
         else:

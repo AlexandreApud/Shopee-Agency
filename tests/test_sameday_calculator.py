@@ -146,6 +146,33 @@ class TestSamedayCalculator(unittest.TestCase):
         self.assertEqual(summary.overall_points, 16)
         self.assertEqual(summary.target_met_days_count, 2)
 
+    def test_collection_orders_defensively_excluded(self):
+        """Tests that Collection/retirada orders are excluded from Sameday calculations."""
+        df_mixed = pd.DataFrame({
+            "tracking_code": ["P1", "P2", "COLL1", "COLL2"],
+            "Tag": ["Postagem", "Devolução", "Retirada", "Collection"],
+            "inbound_time": [
+                "2026-09-01 09:00:00",
+                "2026-09-01 10:00:00",
+                "2026-09-01 11:00:00",
+                "2026-08-25 10:00:00",
+            ],
+            "outbound_time": [
+                "2026-09-01 16:00:00",
+                "2026-09-01 16:00:00",
+                "2026-09-01 17:00:00",
+                "2026-09-01 17:00:00",
+            ],
+        })
+
+        daily = SamedayCalculator.calculate_daily_metrics(df_mixed)
+        self.assertEqual(len(daily), 1)
+        # Only P1 and P2 should be present (2 drop-offs, 0 collections)
+        self.assertEqual(daily[0].total_dispatched, 2)
+        self.assertEqual(daily[0].sameday_count, 2)
+        self.assertEqual(daily[0].sameday_percentage, 100.0)
+        self.assertEqual(daily[0].points, 16)
+
 
 if __name__ == "__main__":
     unittest.main()
