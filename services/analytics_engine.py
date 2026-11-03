@@ -18,6 +18,7 @@ from models import (
 )
 from services.lead_time_calculator import LeadTimeCalculator
 from services.sameday_calculator import SamedayCalculator
+from services.schedule_manager import ScheduleManager
 
 
 class AnalyticsEngine:
@@ -248,11 +249,22 @@ class AnalyticsEngine:
         )
         peak_hours = {h for h, c in sorted_counts[:3] if c > 0}
 
+        # Determine closing time for the slot label
+        rule = ScheduleManager.get_current_rule()
+        if reference_month:
+            try:
+                from datetime import date
+                y, m = map(int, reference_month.split("-")[:2])
+                rule = ScheduleManager.get_rule_for_date(date(y, m, 15))
+            except Exception:
+                pass
+        close_str = rule.weekday_close
+
         metrics: List[HourlyVolumeMetric] = []
         for h in hour_slots:
             count = counts_by_hour.get(h, 0)
             pct = (count / total_packages) * 100.0 if total_packages > 0 else 0.0
-            h_label = f"{h:02d}:00 às {h+1:02d}:00" if h < 19 else "19:00 às 19:30"
+            h_label = f"{h:02d}:00 às {h+1:02d}:00" if h < 19 else f"19:00 às {close_str}"
             metrics.append(
                 HourlyVolumeMetric(
                     hour_bin=h_label,

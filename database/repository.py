@@ -232,3 +232,56 @@ class PackageRepository:
         coll_count = cursor.fetchone()[0]
         conn.close()
         return {"dropoff": drop_count, "collection": coll_count, "total": drop_count + coll_count}
+
+    def recalculate_dropoff_lead_times(self, reference_month: Optional[str] = None) -> int:
+        """
+        Recalculates business_seconds and business_formatted for drop-off orders
+        using the active BusinessCalendar schedule rules.
+
+        :param reference_month: Optional 'YYYY-MM' month filter, or None for all records.
+        :return: Count of updated records.
+        """
+        from datetime import timedelta
+        from services.business_calendar import BusinessCalendar
+        from services.lead_time_calculator import LeadTimeCalculator
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        if reference_month:
+            cursor.execute(
+                "SELECT tracking_code, inbound_time, outbound_time FROM dropoff_orders "
+                "WHERE reference_month = ? AND outbound_time IS NOT NULL AND outbound_time != ''",
+                (reference_month,),
+            )
+        else:
+            cursor.execute(
+                "SELECT tracking_code, inbound_time, outbound_time FROM dropoff_orders "
+                "WHERE outbound_time IS NOT NULL AND outbound_time != ''"
+            )
+
+        rows = cursor.fetchall()
+        updated_count = 0
+        for row in rows:
+            code = row["tracking_code"]
+            in_str = row["inbound_time"]
+            out_str = row["outbound_time"]
+            if not in_str or not out_str or str(in_str) == "nan" or str(out_str) == "nan":
+                continue
+
+            try:
+                t_in = pd.to_datetime(in_str)
+                t_out = pd.to_datetime(out_str)
+                sec = BusinessCalendar.calculate_business_seconds(t_in, t_out)
+                fmt = LeadTimeCalculator.format_timedelta(timedelta(seconds=sec)) if sec > 0 else "00:00:00"
+                cursor.execute(
+                    "UPDATE dropoff_orders SET business_seconds = ?, business_formatted = ? WHERE tracking_code = ?",
+                    (sec, fmt, code),
+                )
+                updated_count += 1
+            except Exception:
+                continue
+
+        conn.commit()
+        conn.close()
+        return updated_count

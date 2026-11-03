@@ -23,27 +23,17 @@ class BusinessCalendar:
     Computes elapsed operational time strictly within agency open hours.
     """
 
-    @staticmethod
-    def get_open_window(target_date: date) -> Optional[tuple[datetime, datetime]]:
+    @classmethod
+    def get_open_window(cls, target_date: date) -> Optional[tuple[datetime, datetime]]:
         """
-        Returns the opening and closing datetimes for a specific calendar date.
+        Returns the opening and closing datetimes for a specific calendar date
+        based on active and historical schedule rules.
 
         :param target_date: The date to check.
         :return: Tuple of (open_datetime, close_datetime) or None if closed.
         """
-        weekday = target_date.weekday()  # 0=Monday ... 5=Saturday, 6=Sunday
-        if weekday < 5:
-            # Monday to Friday
-            start_dt = datetime.combine(target_date, WEEKDAY_OPEN_TIME)
-            end_dt = datetime.combine(target_date, WEEKDAY_CLOSE_TIME)
-            return start_dt, end_dt
-        if weekday == 5:
-            # Saturday
-            start_dt = datetime.combine(target_date, SATURDAY_OPEN_TIME)
-            end_dt = datetime.combine(target_date, SATURDAY_CLOSE_TIME)
-            return start_dt, end_dt
-        # Sunday: Closed
-        return None
+        from services.schedule_manager import ScheduleManager
+        return ScheduleManager.get_window_for_date(target_date)
 
     @classmethod
     def calculate_business_seconds(cls, start_dt: datetime, end_dt: datetime) -> int:

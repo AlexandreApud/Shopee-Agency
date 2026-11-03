@@ -106,6 +106,27 @@ class TestUIComponents(unittest.TestCase):
         tab_names = [self.app.notebook.tab(i, "text") for i in range(self.app.notebook.index("end"))]
         self.assertTrue(any("Sameday" in name for name in tab_names))
 
+    def test_schedule_settings_dialog_initialization(self):
+        """Tests that ScheduleSettingsDialog modal initializes with active schedule rules."""
+        if not self.tk_available or self.app is None:
+            self.skipTest("Tkinter display not available in this environment")
+
+        from ui.schedule_modal import ScheduleSettingsDialog
+
+        # Verify header button exists
+        self.assertIsNotNone(self.app.btn_hours_settings)
+        self.assertIn("Horário Útil", self.app.btn_hours_settings.cget("text"))
+
+        # Instantiate modal dialog
+        mock_repo = MagicMock()
+        dialog = ScheduleSettingsDialog(self.app, repository=mock_repo)
+        self.assertIsNotNone(dialog.cb_wd_open)
+        self.assertIsNotNone(dialog.cb_wd_close)
+        self.assertIsNotNone(dialog.cb_sat_open)
+        self.assertIsNotNone(dialog.cb_sat_close)
+        self.assertIsNotNone(dialog.cb_eff_month)
+        dialog.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

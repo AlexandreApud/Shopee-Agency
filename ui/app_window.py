@@ -10,6 +10,7 @@ Graphical User Interface (GUI) module for Shopee Drop-off & Collection Lead Time
 
 import sys
 import os
+import subprocess
 import threading
 from datetime import datetime
 
@@ -32,9 +33,11 @@ from services import (
     PortalSyncer,
     AnalyticsEngine,
     SamedayCalculator,
+    ScheduleManager,
 )
 from services.monthly_engine import MonthlyEngine
 from database.repository import PackageRepository
+from ui.schedule_modal import ScheduleSettingsDialog
 from models import (
     LeadTimeSummary,
     RevenueSummary,
@@ -289,16 +292,22 @@ class LeadTimeApp(tk.Tk):
         right_frame = tk.Frame(container, bg="#0F172A")
         right_frame.pack(side="right", fill="y")
 
-        hours_lbl = tk.Label(
+        self.btn_hours_settings = tk.Button(
             right_frame,
-            text="🕒 Horário Útil: Seg-Sex 08:00–19:30 | Sáb 09:00–15:00",
+            text=f"🕒 Horário Útil: {ScheduleManager.format_current_summary()} ⚙️ Alterar",
             font=("Segoe UI", 8, "bold"),
             fg="#F59E0B",
             bg="#1E293B",
+            activebackground="#334155",
+            activeforeground="#FDE68A",
+            cursor="hand2",
             padx=10,
             pady=4,
+            relief="flat",
+            bd=0,
+            command=self._handle_open_schedule_settings,
         )
-        hours_lbl.pack(side="right", padx=(10, 0))
+        self.btn_hours_settings.pack(side="right", padx=(10, 0))
 
         is_connected = self.syncer.has_shopee_session()
         self.lbl_session_status = tk.Label(
@@ -320,9 +329,15 @@ class LeadTimeApp(tk.Tk):
         self.notebook.pack(fill="both", expand=True, padx=20, pady=(10, 4))
 
         # Tab 1: Mês Atual
+        now_dt = datetime.now()
+        month_names_pt = [
+            "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+            "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+        ]
+        curr_label = f"{month_names_pt[now_dt.month - 1]}/{now_dt.year}"
         self.tab_current_container = ScrollableFrame(self.notebook, bg="#F8FAFC")
         self.tab_current = self.tab_current_container.scrollable_content
-        self.notebook.add(self.tab_current_container, text="📊  Mês Atual (Setembro/2026)")
+        self.notebook.add(self.tab_current_container, text=f"📊  Mês Atual ({curr_label})")
         self._build_current_month_tab(self.tab_current)
 
         # Tab 2: Histórico de Meses Anteriores
@@ -533,7 +548,7 @@ class LeadTimeApp(tk.Tk):
 
         self.cur_lbl_lead_details = tk.Label(
             lead_inner,
-            text="Média em minutos: -- | Horário de funcionamento: Seg-Sex 08h-19h30, Sáb 09h-15h",
+            text=f"Média em minutos: -- | Horário de funcionamento: {ScheduleManager.format_current_summary()}",
             font=("Segoe UI", 9),
             bg="#FFFFFF",
             fg="#475569",
@@ -683,6 +698,21 @@ class LeadTimeApp(tk.Tk):
             command=self._handle_export_history_month_excel,
         )
         btn_export.pack(side="right")
+
+        btn_open_folder = tk.Button(
+            t_row,
+            text="📂 Abrir Pasta",
+            font=("Segoe UI", 9),
+            bg="#F1F5F9",
+            fg="#334155",
+            relief="solid",
+            bd=1,
+            cursor="hand2",
+            padx=10,
+            pady=5,
+            command=self._handle_open_output_folder,
+        )
+        btn_open_folder.pack(side="right", padx=(0, 6))
 
         # Historical KPI Section (Responsive Grid)
         lbl_hist_fin = tk.Label(
@@ -928,6 +958,14 @@ class LeadTimeApp(tk.Tk):
             command=self._handle_export_analytics_excel,
         )
         btn_ana_export.pack(side="right", padx=4)
+
+        btn_ana_open_folder = ttk.Button(
+            c_top,
+            text="📂 Abrir Pasta",
+            style="Secondary.TButton",
+            command=self._handle_open_output_folder,
+        )
+        btn_ana_open_folder.pack(side="right", padx=4)
 
         lbl_ana_desc = tk.Label(
             c_inner,
@@ -1748,13 +1786,15 @@ class LeadTimeApp(tk.Tk):
                 self.current_hourly_metrics,
                 sameday_summary=self.current_sameday_summary,
             )
-            messagebox.showinfo(
-                "Exportação Concluída",
-                f"Relatório Analítico de Lead Time Semanal, Curva Horária e Apuração Sameday exportado com sucesso!\n\nArquivo:\n{out_file}",
-            )
-            os.startfile(out_file)
         except Exception as exc:
-            messagebox.showerror("Erro ao Exportar", str(exc))
+            messagebox.showerror("Erro ao Exportar", f"Não foi possível exportar a planilha analítica:\n{exc}")
+            return
+
+        messagebox.showinfo(
+            "Exportação Concluída",
+            f"Relatório Analítico de Lead Time Semanal, Curva Horária e Apuração Sameday exportado com sucesso!\n\nArquivo:\n{out_file}",
+        )
+        self._safe_open_exported_file(out_file, title="Relatório Analítico")
 
     # =========================================================================
     # HELPERS & UI COMPONENTS
@@ -1826,6 +1866,19 @@ class LeadTimeApp(tk.Tk):
             command=lambda: self._open_file(self.last_dropoff_file),
         )
         self.btn_open_dropoff.pack(side="right", padx=(2, 10), pady=6)
+
+        self.btn_open_reports_folder = tk.Button(
+            bar,
+            text="📂 Pasta de Relatórios",
+            font=("Segoe UI", 8, "bold"),
+            bg="#0F172A",
+            fg="#FFFFFF",
+            relief="flat",
+            cursor="hand2",
+            padx=10,
+            command=self._handle_open_output_folder,
+        )
+        self.btn_open_reports_folder.pack(side="right", padx=2, pady=6)
 
         self.btn_open_collection = tk.Button(
             bar,
@@ -2024,12 +2077,31 @@ class LeadTimeApp(tk.Tk):
         ops_dict = lead_s.to_metrics_dictionary(avg_b, med_b, min_b, max_b, "--") if lead_s else {}
         fin_dict = rev_s.to_metrics_dictionary()
 
+        # Compute Sameday summary for the month to audit Shopee scorecard points
+        sameday_summary = None
         try:
-            out_file = self.exporter.export_monthly_report(selected_month, ops_dict, fin_dict, d_df, c_df)
-            messagebox.showinfo("Exportação Concluída", f"Relatório do mês {selected_month} salvo em:\n{out_file}")
-            os.startfile(out_file)
+            sameday_summary = self.analytics_engine.compute_sameday_summary(selected_month)
+        except Exception:
+            pass
+
+        try:
+            out_file = self.exporter.export_monthly_report(
+                selected_month,
+                ops_dict,
+                fin_dict,
+                d_df,
+                c_df,
+                sameday_summary=sameday_summary,
+            )
         except Exception as e:
-            messagebox.showerror("Erro ao Exportar", str(e))
+            messagebox.showerror("Erro ao Exportar", f"Falha ao gerar o arquivo Excel do mês {selected_month}:\n{e}")
+            return
+
+        messagebox.showinfo(
+            "Exportação Concluída",
+            f"Relatório consolidado do mês {selected_month} exportado com sucesso!\n\nArquivo:\n{out_file}",
+        )
+        self._safe_open_exported_file(out_file, title=f"Relatório Mensal ({selected_month})")
 
     def _handle_browse_dropoff(self) -> None:
         selected = filedialog.askopenfilename(
@@ -2246,13 +2318,72 @@ class LeadTimeApp(tk.Tk):
         self.status_var.set(f"Erro: {msg}")
         messagebox.showerror("Erro de Execução", msg)
 
+    def _handle_open_schedule_settings(self) -> None:
+        """Opens the visual agency business hours configuration modal dialog."""
+        ScheduleSettingsDialog(self, self.repo, on_saved_callback=self._on_schedule_updated)
+
+    def _on_schedule_updated(self) -> None:
+        """Callback invoked when agency schedule hours are modified."""
+        summary = ScheduleManager.format_current_summary()
+        if hasattr(self, "btn_hours_settings"):
+            self.btn_hours_settings.config(text=f"🕒 Horário Útil: {summary} ⚙️ Alterar")
+        if hasattr(self, "cur_lbl_lead_details"):
+            self.cur_lbl_lead_details.config(
+                text=f"Média em minutos: -- | Horário de funcionamento: {summary}"
+            )
+        # Reload views with newly recalculated lead times
+        self._load_current_month_data()
+        if hasattr(self, "hist_month_combo") and self.hist_month_combo.get():
+            self._handle_load_past_month()
+        if hasattr(self, "ana_month_combo") and self.ana_month_combo.get():
+            self._load_analytics_data()
+        self.status_var.set(f"Horário de funcionamento atualizado: {summary}")
+
     @staticmethod
-    def _open_file(path: Optional[Path]) -> None:
-        if path and path.exists():
+    def _safe_open_exported_file(target_path: Path, title: str = "Relatório") -> None:
+        """
+        Safely attempts to open an exported file using its default Windows application.
+        If no default application is registered for .xlsx (WinError -2147221003 / SE_ERR_NOASSOC),
+        falls back to opening Windows Explorer with the file highlighted and informs the user.
+        """
+        target_path = Path(target_path).resolve()
+        if not target_path.exists():
+            messagebox.showwarning("Arquivo Não Encontrado", f"O arquivo '{target_path.name}' não foi localizado no disco.")
+            return
+
+        try:
+            os.startfile(target_path)
+        except OSError as exc:
+            # Handle Windows "No application associated" (-2147221003) or generic open failure
             try:
-                os.startfile(path)
-            except Exception as e:
-                messagebox.showerror("Erro ao Abrir", str(e))
+                subprocess.run(["explorer", f"/select,{str(target_path)}"], check=False)
+                messagebox.showinfo(
+                    "Arquivo Gerado com Sucesso",
+                    f"O {title} foi gerado com êxito em:\n{target_path}\n\n"
+                    "O Windows não possui um aplicativo padrão vinculado para abrir arquivos Excel (.xlsx) diretamente.\n"
+                    "A pasta de destino foi aberta no Explorador de Arquivos com o arquivo selecionado para você.",
+                )
+            except Exception:
+                messagebox.showinfo(
+                    "Arquivo Gerado com Sucesso",
+                    f"O {title} foi gerado com êxito em:\n{target_path}",
+                )
+        except Exception as exc:
+            messagebox.showwarning("Aviso", f"O arquivo foi gerado com sucesso, mas não pôde ser aberto automaticamente:\n{exc}")
+
+    @staticmethod
+    def _handle_open_output_folder() -> None:
+        """Opens the exported reports output folder in Windows Explorer."""
+        try:
+            folder_path = Path(DEFAULT_OUTPUT_DIR).resolve()
+            folder_path.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["explorer", str(folder_path)], check=False)
+        except Exception as exc:
+            messagebox.showerror("Erro ao Abrir Pasta", f"Não foi possível abrir a pasta de relatórios:\n{exc}")
+
+    def _open_file(self, path: Optional[Path]) -> None:
+        if path and path.exists():
+            self._safe_open_exported_file(path, title=path.name)
 
 
 def run_gui() -> None:

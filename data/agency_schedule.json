@@ -1,0 +1,22 @@
+{
+  "rules": [
+    {
+      "name": "Horário Histórico (Até 31/10/2026)",
+      "effective_from": null,
+      "weekday_open": "08:00",
+      "weekday_close": "19:30",
+      "saturday_open": "09:00",
+      "saturday_close": "15:00",
+      "sunday_closed": true
+    },
+    {
+      "name": "Horário Vigente (A partir de 01/11/2026)",
+      "effective_from": "2026-11-01",
+      "weekday_open": "08:00",
+      "weekday_close": "20:00",
+      "saturday_open": "09:00",
+      "saturday_close": "15:00",
+      "sunday_closed": true
+    }
+  ]
+}
