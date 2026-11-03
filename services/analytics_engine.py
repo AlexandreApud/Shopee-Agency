@@ -15,10 +15,13 @@ from models import (
     WeeklyComparisonSummary,
     DailySamedayMetric,
     MonthlySamedaySummary,
+    DwellTimeMetric,
+    DwellTimeSummary,
 )
 from services.lead_time_calculator import LeadTimeCalculator
 from services.sameday_calculator import SamedayCalculator
 from services.schedule_manager import ScheduleManager
+from services.dwell_time_calculator import DwellTimeCalculator
 
 
 class AnalyticsEngine:
@@ -350,4 +353,25 @@ class AnalyticsEngine:
 
         daily_metrics = SamedayCalculator.calculate_daily_metrics(df)
         return SamedayCalculator.calculate_monthly_summary(daily_metrics)
+
+    def compute_dwell_time_summary(
+        self, reference_month: Optional[str] = None
+    ) -> DwellTimeSummary:
+        """
+        Computes physical dwell time (tempo de permanência) metrics for packages inside the agency.
+
+        :param reference_month: Optional 'YYYY-MM' month filter.
+        :return: DwellTimeSummary object with averages, distribution, and longest-staying packages.
+        """
+        if reference_month:
+            df_drop = self.repository.get_month_dropoff_orders(reference_month)
+            df_coll = self.repository.get_month_collection_orders(reference_month)
+        else:
+            all_months = self.get_available_months()
+            drop_frames = [self.repository.get_month_dropoff_orders(m) for m in all_months]
+            coll_frames = [self.repository.get_month_collection_orders(m) for m in all_months]
+            df_drop = pd.concat(drop_frames, ignore_index=True) if drop_frames else pd.DataFrame()
+            df_coll = pd.concat(coll_frames, ignore_index=True) if coll_frames else pd.DataFrame()
+
+        return DwellTimeCalculator.calculate_summary(df_drop, df_coll, reference_month=reference_month)
 

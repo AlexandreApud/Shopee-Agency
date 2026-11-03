@@ -139,9 +139,14 @@ class PortalSyncer:
                                 if not logged_in:
                                     logged_in = True
                                     if on_status:
-                                        on_status("Login e 2FA concluídos! Pode fechar a janela do Chrome para continuar.")
+                                        on_status("Login e 2FA concluídos com sucesso! Salvando credenciais...")
+                                    time.sleep(2)
+                                    break
                         except Exception:
                             pass
+
+                    if logged_in:
+                        break
 
                     time.sleep(1)
                 except Exception:
@@ -261,7 +266,7 @@ class PortalSyncer:
         task_type: str,
         report_label: str,
         on_status: Optional[Callable[[str], None]],
-        max_wait_seconds: int = 30,
+        max_wait_seconds: int = 60,
     ) -> Path:
         """
         Polls the Shopee export task list API until the newly created task reaches status 2 (Succeed),
@@ -274,6 +279,10 @@ class PortalSyncer:
         latest_task: Optional[Dict[str, Any]] = None
 
         while time.time() - start_time < max_wait_seconds:
+            elapsed = int(time.time() - start_time)
+            if on_status and elapsed > 0 and elapsed % 2 == 0:
+                on_status(f"Aguardando Shopee processar relatório de {report_label} ({elapsed}s)...")
+
             try:
                 resp = page.request.get(f"{TASK_LIST_API_URL}?count=10&pageno=1")
                 data = resp.json()

@@ -34,6 +34,7 @@ from services import (
     AnalyticsEngine,
     SamedayCalculator,
     ScheduleManager,
+    DwellTimeCalculator,
 )
 from services.monthly_engine import MonthlyEngine
 from database.repository import PackageRepository
@@ -46,6 +47,8 @@ from models import (
     WeeklyComparisonSummary,
     DailySamedayMetric,
     MonthlySamedaySummary,
+    DwellTimeMetric,
+    DwellTimeSummary,
 )
 
 
@@ -141,6 +144,7 @@ class LeadTimeApp(tk.Tk):
         self.current_weekly_metrics: List[WeeklyLeadTimeMetric] = []
         self.current_hourly_metrics: List[HourlyVolumeMetric] = []
         self.current_sameday_summary: Optional[MonthlySamedaySummary] = None
+        self.current_dwell_summary: Optional[DwellTimeSummary] = None
 
         self.current_month_str = datetime.now().strftime("%Y-%m")
 
@@ -346,10 +350,10 @@ class LeadTimeApp(tk.Tk):
         self.notebook.add(self.tab_history_container, text="📅  Histórico de Meses Anteriores")
         self._build_history_tab(self.tab_history)
 
-        # Tab 3: Relatórios: Semanal, Horários & Sameday
+        # Tab 3: Relatórios: Semanal, Curva Horária, Sameday & Permanência
         self.tab_analytics_container = ScrollableFrame(self.notebook, bg="#F8FAFC")
         self.tab_analytics = self.tab_analytics_container.scrollable_content
-        self.notebook.add(self.tab_analytics_container, text="📈  Relatórios: Semanal, Horários & Sameday")
+        self.notebook.add(self.tab_analytics_container, text="📈  Relatórios: Semanal, Horários, Sameday & Permanência")
         self._build_analytics_tab(self.tab_analytics)
 
         # Make sure scrollwheel works on inner controls
@@ -400,6 +404,23 @@ class LeadTimeApp(tk.Tk):
             command=self._start_login_browser_thread,
         )
         btn_login.pack(side="left", padx=6)
+
+        self.btn_tab1_hours = tk.Button(
+            a_inner,
+            text=f"🕒 Horário da Agência: {ScheduleManager.format_current_summary()} ⚙️",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FEF3C7",
+            fg="#92400E",
+            activebackground="#FDE68A",
+            activeforeground="#78350F",
+            relief="solid",
+            bd=1,
+            cursor="hand2",
+            padx=12,
+            pady=4,
+            command=self._handle_open_schedule_settings,
+        )
+        self.btn_tab1_hours.pack(side="left", padx=6)
 
         btn_refresh = tk.Button(
             a_inner,
@@ -528,14 +549,31 @@ class LeadTimeApp(tk.Tk):
         lead_inner = tk.Frame(lead_card, bg="#FFFFFF", padx=16, pady=12)
         lead_inner.pack(fill="x")
 
+        lead_head_row = tk.Frame(lead_inner, bg="#FFFFFF")
+        lead_head_row.pack(fill="x")
+
         lbl_lead_title = tk.Label(
-            lead_inner,
+            lead_head_row,
             text="TEMPO MÉDIO DE PERMANÊNCIA EM HORÁRIO DE FUNCIONAMENTO (MÊS ATUAL)",
             font=("Segoe UI", 9, "bold"),
             bg="#FFFFFF",
             fg="#64748B",
         )
-        lbl_lead_title.pack(anchor="w")
+        lbl_lead_title.pack(side="left")
+
+        btn_card_hours = tk.Button(
+            lead_head_row,
+            text="⚙️ Alterar Horário de Atendimento",
+            font=("Segoe UI", 8, "bold"),
+            bg="#EFF6FF",
+            fg="#2563EB",
+            relief="flat",
+            cursor="hand2",
+            padx=8,
+            pady=2,
+            command=self._handle_open_schedule_settings,
+        )
+        btn_card_hours.pack(side="right")
 
         self.cur_lbl_lead_value = tk.Label(
             lead_inner,
@@ -951,9 +989,17 @@ class LeadTimeApp(tk.Tk):
         )
         btn_ana_refresh.pack(side="left", padx=4)
 
+        btn_ana_hours = ttk.Button(
+            c_top,
+            text="🕒 Horários da Agência",
+            style="Secondary.TButton",
+            command=self._handle_open_schedule_settings,
+        )
+        btn_ana_hours.pack(side="left", padx=4)
+
         btn_ana_export = ttk.Button(
             c_top,
-            text="📥 Exportar Relatório Analítico (3 Abas)",
+            text="📥 Exportar Relatório Analítico & Permanência (4 Abas)",
             style="Sync.TButton",
             command=self._handle_export_analytics_excel,
         )
@@ -1274,6 +1320,92 @@ class LeadTimeApp(tk.Tk):
         # Container for daily rows table
         self.ana_sameday_rows_frame = tk.Frame(same_body, bg="#FFFFFF")
         self.ana_sameday_rows_frame.pack(fill="x", pady=(0, 4))
+
+        # 5. Section 4: Tempo de Permanência do Pacote na Agência (Dwell Time)
+        sec4_header = tk.Frame(parent, bg="#F8FAFC")
+        sec4_header.pack(fill="x", padx=10, pady=(10, 4))
+
+        tk.Label(
+            sec4_header,
+            text="📦 TEMPO DE PERMANÊNCIA DO PACOTE NA AGÊNCIA (DWELL TIME)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        tk.Label(
+            sec4_header,
+            text="Mede o tempo real total decorrido desde a recepção física no ponto até o despacho pelo caminhão (Drop-off) ou a retirada pelo comprador (Collection).",
+            font=("Segoe UI", 8),
+            fg="#64748B",
+            bg="#F8FAFC",
+        ).pack(anchor="w")
+
+        self.ana_dwell_card = tk.Frame(
+            parent,
+            bg="#FFFFFF",
+            bd=1,
+            relief="solid",
+            highlightbackground="#E2E8F0",
+            highlightthickness=1,
+        )
+        self.ana_dwell_card.pack(fill="x", padx=10, pady=(0, 20))
+
+        dwell_accent = tk.Frame(self.ana_dwell_card, bg="#2563EB", height=3)
+        dwell_accent.pack(fill="x", side="top")
+
+        dwell_body = tk.Frame(self.ana_dwell_card, bg="#FFFFFF", padx=14, pady=10)
+        dwell_body.pack(fill="x")
+
+        # 4 KPI Mini-Cards Grid for Dwell Time
+        dwell_kpi_grid = tk.Frame(dwell_body, bg="#FFFFFF")
+        dwell_kpi_grid.pack(fill="x", pady=(0, 10))
+        for c_i in range(4):
+            dwell_kpi_grid.grid_columnconfigure(c_i, weight=1)
+
+        self.dwell_card_drop_avg = self._create_modern_kpi_card(
+            dwell_kpi_grid, "MÉDIA DROP-OFF (CAMINHÃO)", "--:--", "Tempo médio até o despacho", val_color="#2563EB", accent_color="#3B82F6"
+        )
+        self.dwell_card_drop_avg.grid(row=0, column=0, sticky="nsew", padx=3, pady=2)
+
+        self.dwell_card_coll_avg = self._create_modern_kpi_card(
+            dwell_kpi_grid, "MÉDIA RETIRADAS (COMPRADOR)", "--:--", "Tempo até a retirada física", val_color="#7C3AED", accent_color="#8B5CF6"
+        )
+        self.dwell_card_coll_avg.grid(row=0, column=1, sticky="nsew", padx=3, pady=2)
+
+        self.dwell_card_min = self._create_modern_kpi_card(
+            dwell_kpi_grid, "MENOR TEMPO NO PONTO", "--", "Pacote despachado mais rápido", val_color="#059669", accent_color="#10B981"
+        )
+        self.dwell_card_min.grid(row=0, column=2, sticky="nsew", padx=3, pady=2)
+
+        self.dwell_card_max = self._create_modern_kpi_card(
+            dwell_kpi_grid, "MAIOR TEMPO NO PONTO", "--", "Pacote com maior tempo em estoque", val_color="#DC2626", accent_color="#EF4444"
+        )
+        self.dwell_card_max.grid(row=0, column=3, sticky="nsew", padx=3, pady=2)
+
+        # Tier Distribution Header
+        tk.Label(
+            dwell_body,
+            text="📊 Distribuição por Faixa de Tempo de Permanência:",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FFFFFF",
+            fg="#0F172A",
+        ).pack(anchor="w", pady=(6, 4))
+
+        self.ana_dwell_tier_rows = tk.Frame(dwell_body, bg="#FFFFFF")
+        self.ana_dwell_tier_rows.pack(fill="x", pady=(0, 10))
+
+        # Top 10 Longest Dwelling Packages Header
+        tk.Label(
+            dwell_body,
+            text="⏳ Top 10 Pacotes com Maior Tempo de Permanência na Agência:",
+            font=("Segoe UI", 9, "bold"),
+            bg="#FFFFFF",
+            fg="#0F172A",
+        ).pack(anchor="w", pady=(6, 4))
+
+        self.ana_dwell_longest_rows = tk.Frame(dwell_body, bg="#FFFFFF")
+        self.ana_dwell_longest_rows.pack(fill="x", pady=(0, 4))
 
     def _render_weekly_metrics(self) -> None:
         """Dynamically populates weekly metric cards in the analytics tab."""
@@ -1663,6 +1795,112 @@ class LeadTimeApp(tk.Tk):
         # Bind scrollwheel
         self.tab_analytics_container.bind_mousewheel(self.ana_sameday_rows_frame)
 
+    def _render_dwell_time_metrics(self) -> None:
+        """Renders Dwell Time KPI cards, tier distribution, and longest-staying packages in Tab 3."""
+        for widget in self.ana_dwell_tier_rows.winfo_children():
+            widget.destroy()
+        for widget in self.ana_dwell_longest_rows.winfo_children():
+            widget.destroy()
+
+        if not self.current_dwell_summary or not self.current_dwell_summary.all_metrics:
+            self.dwell_card_drop_avg.lbl_value.config(text="--:--")
+            self.dwell_card_coll_avg.lbl_value.config(text="--:--")
+            self.dwell_card_min.lbl_value.config(text="--")
+            self.dwell_card_max.lbl_value.config(text="--")
+            empty_lbl = tk.Label(
+                self.ana_dwell_tier_rows,
+                text="Nenhum dado de permanência disponível para o mês selecionado.",
+                font=("Segoe UI", 9),
+                bg="#FFFFFF",
+                fg="#64748B",
+                pady=6,
+            )
+            empty_lbl.pack(anchor="w")
+            return
+
+        dw = self.current_dwell_summary
+
+        # Update 4 KPI Cards
+        self.dwell_card_drop_avg.lbl_value.config(text=dw.avg_dropoff_formatted)
+        self.dwell_card_drop_avg.lbl_sub.config(text=f"Média: {dw.avg_dropoff_hours:.1f}h em estoque até o caminhão")
+
+        self.dwell_card_coll_avg.lbl_value.config(text=dw.avg_collection_formatted)
+        self.dwell_card_coll_avg.lbl_sub.config(text=f"Média: {dw.avg_collection_days:.1f} dias até retirada pelo cliente")
+
+        self.dwell_card_min.lbl_value.config(text=dw.min_dwell_formatted)
+        self.dwell_card_min.lbl_sub.config(text="Saída / despacho mais rápido")
+
+        self.dwell_card_max.lbl_value.config(text=dw.max_dwell_formatted)
+        self.dwell_card_max.lbl_sub.config(text=f"{dw.pending_packages} pacotes ainda na agência")
+
+        # 1. Render Tier Breakdown Table
+        tier_header = tk.Frame(self.ana_dwell_tier_rows, bg="#F1F5F9", padx=6, pady=4)
+        tier_header.pack(fill="x", pady=(0, 2))
+
+        tk.Label(tier_header, text="Faixa de Tempo de Permanência", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=26, anchor="w").pack(side="left")
+        tk.Label(tier_header, text="Pacotes", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=12, anchor="center").pack(side="left")
+        tk.Label(tier_header, text="Participação (%)", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=16, anchor="center").pack(side="left")
+        tk.Label(tier_header, text="Diagnóstico Operacional", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=34, anchor="w").pack(side="left")
+
+        tier_diagnostics = {
+            "Até 4 horas": "⚡ Vazão rápida (Despacho no mesmo turno)",
+            "4h a 12 horas": "📦 Despacho regular no mesmo dia",
+            "12h a 24 horas": "🌙 Pernoite / Despacho no dia seguinte",
+            "1 a 3 dias": "⏳ Permanência moderada no ponto",
+            "3 a 7 dias": "🛍️ Retirada aguardando comprador",
+            "Mais de 7 dias (Crítico)": "⚠️ Atenção: Prazo estendido / Risco de devolução",
+        }
+
+        for tier_name, count in dw.tier_counts.items():
+            pct = dw.tier_percentages.get(tier_name, 0.0)
+            diag = tier_diagnostics.get(tier_name, "Fluxo regular")
+
+            row_f = tk.Frame(self.ana_dwell_tier_rows, bg="#FFFFFF", padx=6, pady=3)
+            row_f.pack(fill="x")
+
+            row_color = "#991B1B" if "Crítico" in tier_name and count > 0 else ("#065F46" if "Até 4" in tier_name and count > 0 else "#0F172A")
+            bg_color = "#FEE2E2" if "Crítico" in tier_name and count > 0 else ("#ECFDF5" if "Até 4" in tier_name and count > 0 else "#FFFFFF")
+
+            tk.Label(row_f, text=tier_name, font=("Segoe UI", 8, "bold"), bg=bg_color, fg=row_color, width=26, anchor="w").pack(side="left")
+            tk.Label(row_f, text=f"{count} un", font=("Segoe UI", 8), bg=bg_color, fg="#0F172A", width=12, anchor="center").pack(side="left")
+            tk.Label(row_f, text=f"{pct:.1f}%", font=("Segoe UI", 8, "bold"), bg=bg_color, fg=row_color, width=16, anchor="center").pack(side="left")
+            tk.Label(row_f, text=diag, font=("Segoe UI", 8), bg=bg_color, fg="#475569", width=34, anchor="w").pack(side="left")
+
+        # 2. Render Top 10 Longest Dwelling Packages Table
+        top_header = tk.Frame(self.ana_dwell_longest_rows, bg="#F1F5F9", padx=6, pady=4)
+        top_header.pack(fill="x", pady=(4, 2))
+
+        tk.Label(top_header, text="Código de Rastreio", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=22, anchor="w").pack(side="left")
+        tk.Label(top_header, text="Tipo de Pacote", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=20, anchor="w").pack(side="left")
+        tk.Label(top_header, text="Entrada", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=16, anchor="center").pack(side="left")
+        tk.Label(top_header, text="Saída", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=16, anchor="center").pack(side="left")
+        tk.Label(top_header, text="Tempo no Ponto", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=18, anchor="center").pack(side="left")
+        tk.Label(top_header, text="Status", font=("Segoe UI", 8, "bold"), bg="#F1F5F9", fg="#334155", width=20, anchor="center").pack(side="left")
+
+        for idx, pkg in enumerate(dw.longest_packages[:10]):
+            r_bg = "#FFFFFF" if idx % 2 == 0 else "#F8FAFC"
+            if pkg.is_pending:
+                r_bg = "#FFFBEB"
+            elif pkg.dwell_hours > 168.0:
+                r_bg = "#FEF2F2"
+
+            p_row = tk.Frame(self.ana_dwell_longest_rows, bg=r_bg, padx=6, pady=2)
+            p_row.pack(fill="x")
+
+            in_txt = pkg.inbound_time.strftime("%d/%m %H:%M") if pkg.inbound_time else "--"
+            out_txt = pkg.outbound_time.strftime("%d/%m %H:%M") if pkg.outbound_time else "Ainda no Ponto"
+            status_txt = "⏳ Na Agência" if pkg.is_pending else "✓ Concluído"
+            status_fg = "#B45309" if pkg.is_pending else "#059669"
+
+            tk.Label(p_row, text=pkg.tracking_code, font=("Segoe UI", 8, "bold"), bg=r_bg, fg="#0F172A", width=22, anchor="w").pack(side="left")
+            tk.Label(p_row, text=pkg.package_type, font=("Segoe UI", 8), bg=r_bg, fg="#475569", width=20, anchor="w").pack(side="left")
+            tk.Label(p_row, text=in_txt, font=("Segoe UI", 8), bg=r_bg, fg="#475569", width=16, anchor="center").pack(side="left")
+            tk.Label(p_row, text=out_txt, font=("Segoe UI", 8), bg=r_bg, fg="#475569", width=16, anchor="center").pack(side="left")
+            tk.Label(p_row, text=pkg.dwell_formatted, font=("Segoe UI", 8, "bold"), bg=r_bg, fg="#2563EB", width=18, anchor="center").pack(side="left")
+            tk.Label(p_row, text=status_txt, font=("Segoe UI", 8, "bold"), bg=r_bg, fg=status_fg, width=20, anchor="center").pack(side="left")
+
+        self.tab_analytics_container.bind_mousewheel(self.ana_dwell_card)
+
     def _refresh_analytics_dropdowns(self) -> None:
         """Refreshes available months and loads initial analytics metrics."""
         all_months = self.monthly_engine.get_available_months()
@@ -1728,6 +1966,10 @@ class LeadTimeApp(tk.Tk):
         self.current_sameday_summary = self.analytics_engine.compute_sameday_summary(selected_month)
         self._render_sameday_metrics()
 
+        # 6. Dwell Time metrics & audit
+        self.current_dwell_summary = self.analytics_engine.compute_dwell_time_summary(selected_month)
+        self._render_dwell_time_metrics()
+
     def _handle_compare_weeks(self) -> None:
         """Compares two selected weeks and displays the delta variance and tactical summary."""
         val_a = self.ana_combo_week_a.get().strip()
@@ -1775,7 +2017,7 @@ class LeadTimeApp(tk.Tk):
         """Exports the weekly lead time, hourly distribution, and Sameday daily audit into a styled 3-sheet Excel report."""
         selected_month = self.ana_month_combo.get().strip() or self.current_month_str
 
-        if not self.current_weekly_metrics and not self.current_hourly_metrics and not self.current_sameday_summary:
+        if not self.current_weekly_metrics and not self.current_hourly_metrics and not self.current_sameday_summary and not self.current_dwell_summary:
             messagebox.showwarning("Aviso", "Nenhum dado analítico disponível para exportar no mês selecionado.")
             return
 
@@ -1785,6 +2027,7 @@ class LeadTimeApp(tk.Tk):
                 self.current_weekly_metrics,
                 self.current_hourly_metrics,
                 sameday_summary=self.current_sameday_summary,
+                dwell_summary=self.current_dwell_summary,
             )
         except Exception as exc:
             messagebox.showerror("Erro ao Exportar", f"Não foi possível exportar a planilha analítica:\n{exc}")
@@ -1792,7 +2035,7 @@ class LeadTimeApp(tk.Tk):
 
         messagebox.showinfo(
             "Exportação Concluída",
-            f"Relatório Analítico de Lead Time Semanal, Curva Horária e Apuração Sameday exportado com sucesso!\n\nArquivo:\n{out_file}",
+            f"Relatório Analítico de Lead Time Semanal, Curva Horária, Sameday e Tempo de Permanência exportado com sucesso!\n\nArquivo:\n{out_file}",
         )
         self._safe_open_exported_file(out_file, title="Relatório Analítico")
 
@@ -2084,6 +2327,13 @@ class LeadTimeApp(tk.Tk):
         except Exception:
             pass
 
+        # Compute Dwell Time summary for the month
+        dwell_summary = None
+        try:
+            dwell_summary = self.analytics_engine.compute_dwell_time_summary(selected_month)
+        except Exception:
+            pass
+
         try:
             out_file = self.exporter.export_monthly_report(
                 selected_month,
@@ -2092,6 +2342,7 @@ class LeadTimeApp(tk.Tk):
                 d_df,
                 c_df,
                 sameday_summary=sameday_summary,
+                dwell_summary=dwell_summary,
             )
         except Exception as e:
             messagebox.showerror("Erro ao Exportar", f"Falha ao gerar o arquivo Excel do mês {selected_month}:\n{e}")
@@ -2202,6 +2453,24 @@ class LeadTimeApp(tk.Tk):
         drop_str = self.dropoff_path_var.get().strip()
         coll_str = self.collection_path_var.get().strip()
 
+        # Check if there is a more recent file in Downloads
+        latest_drop = get_latest_dropoff_file()
+        latest_coll = get_latest_collection_file()
+
+        if latest_drop and (not drop_str or not Path(drop_str).exists()):
+            drop_str = str(latest_drop)
+            self.dropoff_path_var.set(drop_str)
+        elif latest_drop and Path(drop_str).exists() and latest_drop.stat().st_mtime > Path(drop_str).stat().st_mtime:
+            drop_str = str(latest_drop)
+            self.dropoff_path_var.set(drop_str)
+
+        if latest_coll and (not coll_str or not Path(coll_str).exists()):
+            coll_str = str(latest_coll)
+            self.collection_path_var.set(coll_str)
+        elif latest_coll and Path(coll_str).exists() and latest_coll.stat().st_mtime > Path(coll_str).stat().st_mtime:
+            coll_str = str(latest_coll)
+            self.collection_path_var.set(coll_str)
+
         if not drop_str and not coll_str:
             messagebox.showwarning("Atenção", "Por favor, selecione ao menos um arquivo para processar.")
             return
@@ -2287,7 +2556,19 @@ class LeadTimeApp(tk.Tk):
                 else:
                     self.last_collection_file = p_coll
 
-            self.after(0, self._on_pipeline_completed)
+            # Detect reference months
+            detected_months = set()
+            import pandas as pd
+            if enr_drop is not None and not enr_drop.empty and d_in_col in enr_drop.columns:
+                for val in enr_drop[d_in_col].dropna().astype(str):
+                    try:
+                        dt = pd.to_datetime(val)
+                        detected_months.add(dt.strftime("%Y-%m"))
+                    except Exception:
+                        pass
+            sorted_months = sorted(list(detected_months), reverse=True)
+
+            self.after(0, self._on_pipeline_completed, sorted_months)
 
         except PermissionError as perm_err:
             self.after(0, self._show_error, str(perm_err))
@@ -2296,12 +2577,24 @@ class LeadTimeApp(tk.Tk):
         finally:
             self.after(0, lambda: self.btn_calculate.config(state="normal"))
 
-    def _on_pipeline_completed(self) -> None:
+    def _on_pipeline_completed(self, processed_months: Optional[list] = None) -> None:
         """Called on main thread when processing finishes."""
         self._load_current_month_data()
         self._refresh_history_months_dropdown()
         self._refresh_analytics_dropdowns()
-        self.status_var.set("Processamento concluído com sucesso e dados do Mês Atual atualizados!")
+
+        target_month_str = self.current_month_str
+        if processed_months:
+            target_month_str = processed_months[0]
+            if hasattr(self, "hist_month_combo"):
+                self.hist_month_combo.set(target_month_str)
+                self._handle_load_past_month()
+            if hasattr(self, "ana_month_combo"):
+                self.ana_month_combo.set(target_month_str)
+                self._load_analytics_data()
+
+        month_display = ", ".join(processed_months) if processed_months else self.current_month_str
+        self.status_var.set(f"Processamento concluído com êxito! Dados de {month_display} atualizados.")
 
         if self.last_dropoff_file and self.last_dropoff_file.exists():
             self.btn_open_dropoff.config(state="normal")
@@ -2310,8 +2603,9 @@ class LeadTimeApp(tk.Tk):
 
         messagebox.showinfo(
             "Sucesso!",
-            "Dados processados e integrados ao Mês Atual com êxito!\n"
-            "O dashboard do mês atual e o histórico SQLite foram atualizados.",
+            f"Dados de {month_display} processados e integrados com êxito!\n\n"
+            f"• Os pacotes foram salvos no banco SQLite com cálculo de Lead Time Útil.\n"
+            f"• Os dashboards de histórico, volumetria e permanência foram atualizados.",
         )
 
     def _show_error(self, msg: str) -> None:
@@ -2344,7 +2638,7 @@ class LeadTimeApp(tk.Tk):
         """
         Safely attempts to open an exported file using its default Windows application.
         If no default application is registered for .xlsx (WinError -2147221003 / SE_ERR_NOASSOC),
-        falls back to opening Windows Explorer with the file highlighted and informs the user.
+        falls back to opening Windows Explorer in the containing folder and informs the user.
         """
         target_path = Path(target_path).resolve()
         if not target_path.exists():
@@ -2353,17 +2647,28 @@ class LeadTimeApp(tk.Tk):
 
         try:
             os.startfile(target_path)
-        except OSError as exc:
+        except OSError:
             # Handle Windows "No application associated" (-2147221003) or generic open failure
+            opened_folder = False
+            folder = target_path.parent
             try:
-                subprocess.run(["explorer", f"/select,{str(target_path)}"], check=False)
+                os.startfile(folder)
+                opened_folder = True
+            except Exception:
+                try:
+                    subprocess.Popen(f'explorer /select,"{str(target_path)}"', shell=True)
+                    opened_folder = True
+                except Exception:
+                    pass
+
+            if opened_folder:
                 messagebox.showinfo(
                     "Arquivo Gerado com Sucesso",
                     f"O {title} foi gerado com êxito em:\n{target_path}\n\n"
-                    "O Windows não possui um aplicativo padrão vinculado para abrir arquivos Excel (.xlsx) diretamente.\n"
-                    "A pasta de destino foi aberta no Explorador de Arquivos com o arquivo selecionado para você.",
+                    "O seu Windows não possui um leitor de planilhas Excel (.xlsx) associado para abrir o arquivo automaticamente.\n"
+                    "A pasta de saída foi aberta com sucesso para você visualizar o arquivo gerado.",
                 )
-            except Exception:
+            else:
                 messagebox.showinfo(
                     "Arquivo Gerado com Sucesso",
                     f"O {title} foi gerado com êxito em:\n{target_path}",
@@ -2377,7 +2682,10 @@ class LeadTimeApp(tk.Tk):
         try:
             folder_path = Path(DEFAULT_OUTPUT_DIR).resolve()
             folder_path.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["explorer", str(folder_path)], check=False)
+            try:
+                os.startfile(folder_path)
+            except Exception:
+                subprocess.Popen(f'explorer "{str(folder_path)}"', shell=True)
         except Exception as exc:
             messagebox.showerror("Erro ao Abrir Pasta", f"Não foi possível abrir a pasta de relatórios:\n{exc}")
 

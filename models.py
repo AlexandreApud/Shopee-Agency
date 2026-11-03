@@ -4,7 +4,7 @@ Encapsulates operational (Drop-off Lead Time) and pooled financial metrics.
 """
 
 from dataclasses import dataclass
-from datetime import timedelta, date
+from datetime import timedelta, date, datetime
 from typing import Optional, Dict, Any, List
 
 from config import (
@@ -224,5 +224,45 @@ class MonthlySamedaySummary:
     eligible_days_count: int
     target_met_days_count: int
     daily_metrics: List[DailySamedayMetric]
+
+
+@dataclass
+class DwellTimeMetric:
+    """
+    Represents the physical dwell time (tempo de permanência) of a single package inside the agency.
+    Measures real elapsed calendar time from inbound arrival until outbound dispatch or buyer collection.
+    """
+    tracking_code: str
+    package_type: str  # 'Drop-off (Postagem)', 'Devolução', 'Retirada (Comprador)'
+    inbound_time: datetime
+    outbound_time: Optional[datetime]
+    dwell_seconds: int
+    dwell_hours: float
+    dwell_days: float
+    dwell_formatted: str  # e.g. "04h 20m" or "2d 06h 15m"
+    tier_label: str  # e.g. "Até 4 horas", "4h a 12h", "12h a 24h", "1 a 3 dias", "3 a 7 dias", "Mais de 7 dias"
+    is_pending: bool  # True if package has arrived but not yet departed
+
+
+@dataclass
+class DwellTimeSummary:
+    """
+    Consolidated dwell time (tempo de permanência) metrics for a given period or reference month.
+    """
+    reference_month: Optional[str]
+    total_packages: int
+    completed_packages: int
+    pending_packages: int
+    avg_dropoff_hours: float
+    avg_dropoff_formatted: str
+    avg_collection_days: float
+    avg_collection_formatted: str
+    overall_avg_formatted: str
+    min_dwell_formatted: str
+    max_dwell_formatted: str
+    tier_counts: Dict[str, int]
+    tier_percentages: Dict[str, float]
+    longest_packages: List[DwellTimeMetric]
+    all_metrics: List[DwellTimeMetric]
 
 

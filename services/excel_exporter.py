@@ -142,10 +142,11 @@ class ExcelExporter:
         df_dropoff: pd.DataFrame,
         df_collection: pd.DataFrame,
         sameday_summary: Optional[Any] = None,
+        dwell_summary: Optional[Any] = None,
     ) -> Path:
         """
         Exports a consolidated multi-sheet Excel workbook for an entire historical billing month.
-        Includes Executive Summary, Sameday Daily Scorecard (if provided), Drop-off packages, and Collection packages.
+        Includes Executive Summary, Sameday Daily Scorecard, Dwell Time Analysis, Drop-off, and Collection.
         """
         out_filename = f"relatorio_mensal_{reference_month.replace('-', '_')}.xlsx"
         target_path = self.default_output_dir / out_filename
@@ -165,6 +166,10 @@ class ExcelExporter:
         # Sameday Daily Scorecard sheet (if provided)
         if sameday_summary and hasattr(sameday_summary, "daily_metrics") and sameday_summary.daily_metrics:
             self._append_sameday_sheet(wb, sameday_summary, reference_month)
+
+        # Dwell Time Analysis sheet (if provided)
+        if dwell_summary and hasattr(dwell_summary, "all_metrics") and dwell_summary.all_metrics:
+            self._append_dwell_time_sheet(wb, dwell_summary, reference_month)
 
         # Drop-off sheet (enriched with Sameday column if available)
         if not df_dropoff.empty:
@@ -343,9 +348,11 @@ class ExcelExporter:
         weekly_metrics: list,
         hourly_metrics: list,
         sameday_summary: Optional[Any] = None,
+        dwell_summary: Optional[Any] = None,
     ) -> Path:
         """
-        Exports weekly lead time metrics, hourly volume distribution, and Sameday scorecard into Excel.
+        Exports weekly lead time metrics, hourly volume distribution, Sameday scorecard,
+        and package dwell time analysis into Excel.
         """
         month_tag = reference_month.replace("-", "_") if reference_month else "Consolidado"
         filename = f"Relatorio_Analitico_Shopee_{month_tag}.xlsx"
@@ -456,6 +463,10 @@ class ExcelExporter:
         # Sheet 3: Sameday Scorecard (Daily Performance & Points)
         if sameday_summary and hasattr(sameday_summary, "daily_metrics") and sameday_summary.daily_metrics:
             self._append_sameday_sheet(wb, sameday_summary, reference_month)
+
+        # Sheet 4: Dwell Time Analysis (Tempo de Permanência)
+        if dwell_summary and hasattr(dwell_summary, "all_metrics") and dwell_summary.all_metrics:
+            self._append_dwell_time_sheet(wb, dwell_summary, reference_month)
 
         wb.save(target_path)
         wb.close()
@@ -569,5 +580,176 @@ class ExcelExporter:
 
         for col, w in [("A", 18), ("B", 18), ("C", 22), ("D", 24), ("E", 18), ("F", 18), ("G", 22), ("H", 32), ("I", 30)]:
             ws_same.column_dimensions[col].width = w
+
+    def _append_dwell_time_sheet(
+        self,
+        wb: openpyxl.Workbook,
+        dwell_summary: Any,
+        reference_month: Optional[str] = None,
+    ) -> None:
+        """
+        Appends the Permanencia_Pacotes worksheet to an Excel workbook with physical dwell time
+        metrics, tier distribution, and individual package tracking.
+        """
+        title_font = Font(name="Calibri", size=14, bold=True, color="1F497D")
+        sub_font = Font(name="Calibri", size=10, italic=True, color="595959")
+        section_font = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
+        section_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+        header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
+        tbl_header_fill = PatternFill(start_color="495057", end_color="495057", fill_type="solid")
+        bold_font = Font(name="Calibri", size=11, bold=True)
+        regular_font = Font(name="Calibri", size=11)
+        thin_border = Border(
+            left=Side(style="thin", color="D9D9D9"),
+            right=Side(style="thin", color="D9D9D9"),
+            top=Side(style="thin", color="D9D9D9"),
+            bottom=Side(style="thin", color="D9D9D9"),
+        )
+
+        ws = wb.create_sheet(title="Permanencia_Pacotes")
+        ws["A1"] = f"Tempo de Permanência dos Pacotes na Agência (Dwell Time) - {reference_month or 'Geral'}"
+        ws["A1"].font = title_font
+        ws["A2"] = (
+            "Mede o tempo real total decorrido desde a recepção física no ponto até o despacho pelo caminhão "
+            "(Drop-off) ou a retirada pelo comprador (Collection)."
+        )
+        ws["A2"].font = sub_font
+
+        # Row 4: Summary KPIs Banner
+        ws.cell(row=4, column=1, value="Média Drop-off (Caminhão):").font = header_font
+        ws.cell(row=4, column=1).fill = header_fill
+        ws.cell(row=4, column=2, value=dwell_summary.avg_dropoff_formatted).font = bold_font
+        ws.cell(row=4, column=2).border = thin_border
+
+        ws.cell(row=4, column=3, value="Média Retiradas (Compradores):").font = header_font
+        ws.cell(row=4, column=3).fill = header_fill
+        ws.cell(row=4, column=4, value=dwell_summary.avg_collection_formatted).font = bold_font
+        ws.cell(row=4, column=4).border = thin_border
+
+        ws.cell(row=4, column=5, value="Menor Permanência:").font = header_font
+        ws.cell(row=4, column=5).fill = header_fill
+        ws.cell(row=4, column=6, value=dwell_summary.min_dwell_formatted).font = bold_font
+        ws.cell(row=4, column=6).border = thin_border
+
+        ws.cell(row=4, column=7, value="Maior Permanência:").font = header_font
+        ws.cell(row=4, column=7).fill = header_fill
+        ws.cell(row=4, column=8, value=dwell_summary.max_dwell_formatted).font = bold_font
+        ws.cell(row=4, column=8).border = thin_border
+
+        # Section 1: Tier Distribution Table
+        curr_row = 6
+        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=4)
+        c = ws.cell(row=curr_row, column=1, value="DISTRIBUIÇÃO POR FAIXA DE TEMPO DE PERMANÊNCIA")
+        c.font = section_font
+        c.fill = section_fill
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        curr_row += 1
+
+        headers_tier = ["Faixa de Permanência", "Quantidade de Pacotes", "Participação (%)", "Diagnóstico Operacional"]
+        for col_idx, h in enumerate(headers_tier, start=1):
+            cell = ws.cell(row=curr_row, column=col_idx, value=h)
+            cell.font = header_font
+            cell.fill = tbl_header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = thin_border
+        curr_row += 1
+
+        tier_diagnostics = {
+            "Até 4 horas": "Mesmo turno (Vazão rápida)",
+            "4h a 12 horas": "Mesmo dia (Coleta no mesmo dia)",
+            "12h a 24 horas": "Pernoite / Dia seguinte",
+            "1 a 3 dias": "Permanência intermediária",
+            "3 a 7 dias": "Aguardando comprador (Retiradas)",
+            "Mais de 7 dias (Crítico)": "Crítico / Risco de devolução ou extravio",
+        }
+
+        for tier_name, count in dwell_summary.tier_counts.items():
+            pct = dwell_summary.tier_percentages.get(tier_name, 0.0)
+            diag = tier_diagnostics.get(tier_name, "Fluxo regular")
+            vals = [tier_name, count, f"{pct:.1f}%", diag]
+
+            row_fill = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+            row_font = regular_font
+            if "Crítico" in tier_name and count > 0:
+                row_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+                row_font = Font(name="Calibri", size=11, bold=True, color="991B1B")
+            elif "Até 4" in tier_name and count > 0:
+                row_fill = PatternFill(start_color="ECFDF5", end_color="ECFDF5", fill_type="solid")
+                row_font = Font(name="Calibri", size=11, bold=True, color="065F46")
+
+            for col_idx, v in enumerate(vals, start=1):
+                c = ws.cell(row=curr_row, column=col_idx, value=v)
+                c.font = row_font
+                c.fill = row_fill
+                c.border = thin_border
+                c.alignment = Alignment(horizontal="center" if col_idx in [2, 3] else "left", vertical="center")
+            curr_row += 1
+
+        curr_row += 1
+
+        # Section 2: Detailed Packages Table
+        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=8)
+        c = ws.cell(row=curr_row, column=1, value="LISTAGEM INDIVIDUAL DE PACOTES E TEMPO DE PERMANÊNCIA")
+        c.font = section_font
+        c.fill = section_fill
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        curr_row += 1
+
+        headers_pkg = [
+            "Código de Rastreio",
+            "Tipo de Pacote",
+            "Data/Hora Entrada",
+            "Data/Hora Saída",
+            "Tempo de Permanência",
+            "Horas",
+            "Faixa de Permanência",
+            "Status no Ponto",
+        ]
+        for col_idx, h in enumerate(headers_pkg, start=1):
+            cell = ws.cell(row=curr_row, column=col_idx, value=h)
+            cell.font = header_font
+            cell.fill = tbl_header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = thin_border
+        curr_row += 1
+
+        # Sort packages with longest dwell time first
+        sorted_pkgs = sorted(dwell_summary.all_metrics, key=lambda x: x.dwell_seconds, reverse=True)
+        for p in sorted_pkgs:
+            in_str = p.inbound_time.strftime("%d/%m/%Y %H:%M:%S") if p.inbound_time else "--"
+            out_str = p.outbound_time.strftime("%d/%m/%Y %H:%M:%S") if p.outbound_time else "Ainda na Agência"
+            status_txt = "Pendente (Na Agência)" if p.is_pending else "Concluído / Despachado"
+
+            row_fill = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+            row_font = regular_font
+            if p.is_pending:
+                row_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+                row_font = Font(name="Calibri", size=10, bold=True, color="92400E")
+            elif p.dwell_hours > 168.0:
+                row_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+                row_font = Font(name="Calibri", size=10, color="991B1B")
+
+            vals = [
+                p.tracking_code,
+                p.package_type,
+                in_str,
+                out_str,
+                p.dwell_formatted,
+                f"{p.dwell_hours:.1f}h",
+                p.tier_label,
+                status_txt,
+            ]
+            for col_idx, v in enumerate(vals, start=1):
+                c = ws.cell(row=curr_row, column=col_idx, value=v)
+                c.border = thin_border
+                c.fill = row_fill
+                c.font = row_font
+                c.alignment = Alignment(horizontal="center" if col_idx in [3, 4, 5, 6, 8] else "left", vertical="center")
+            curr_row += 1
+
+        for col, w in [("A", 24), ("B", 22), ("C", 20), ("D", 20), ("E", 22), ("F", 12), ("G", 26), ("H", 24)]:
+            ws.column_dimensions[col].width = w
+
 
 

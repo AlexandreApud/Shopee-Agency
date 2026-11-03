@@ -14,6 +14,7 @@ from .portal_syncer import PortalSyncer
 from .analytics_engine import AnalyticsEngine
 from .sameday_calculator import SamedayCalculator
 from .schedule_manager import ScheduleManager
+from .dwell_time_calculator import DwellTimeCalculator
 
 __all__ = [
     "BusinessCalendar",
@@ -30,5 +31,6 @@ __all__ = [
     "AnalyticsEngine",
     "SamedayCalculator",
     "ScheduleManager",
+    "DwellTimeCalculator",
 ]
 
