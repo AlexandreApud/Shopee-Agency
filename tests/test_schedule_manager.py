@@ -53,16 +53,26 @@ class TestScheduleManager(unittest.TestCase):
         self.assertEqual(sec_nov, 30 * 60)
 
     def test_saturday_and_sunday_windows(self):
-        """Verifies operational windows for weekend dates."""
-        sat_date = date(2026, 11, 7)  # Saturday
-        sun_date = date(2026, 11, 8)  # Sunday
+        """Verifies operational windows for weekend dates across schedule transitions."""
+        sat_oct = date(2026, 10, 10)  # Saturday in October (09:00 to 15:00)
+        sat_nov = date(2026, 11, 7)   # Saturday in November (08:00 to 15:00)
+        sun_date = date(2026, 11, 8)  # Sunday (Closed)
 
-        window_sat = BusinessCalendar.get_open_window(sat_date)
-        self.assertIsNotNone(window_sat)
-        open_sat, close_sat = window_sat
-        self.assertEqual(open_sat.time(), time(9, 0))
-        self.assertEqual(close_sat.time(), time(15, 0))
+        # October Saturday
+        window_oct = BusinessCalendar.get_open_window(sat_oct)
+        self.assertIsNotNone(window_oct)
+        open_oct, close_oct = window_oct
+        self.assertEqual(open_oct.time(), time(9, 0))
+        self.assertEqual(close_oct.time(), time(15, 0))
 
+        # November Saturday
+        window_nov = BusinessCalendar.get_open_window(sat_nov)
+        self.assertIsNotNone(window_nov)
+        open_nov, close_nov = window_nov
+        self.assertEqual(open_nov.time(), time(8, 0))
+        self.assertEqual(close_nov.time(), time(15, 0))
+
+        # Sunday closed
         window_sun = BusinessCalendar.get_open_window(sun_date)
         self.assertIsNone(window_sun)
 
