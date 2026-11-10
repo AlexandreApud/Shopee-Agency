@@ -73,7 +73,7 @@ class ScheduleManager:
                 effective_from="2026-11-01",
                 weekday_open="08:00",
                 weekday_close="20:00",
-                saturday_open="09:00",
+                saturday_open="08:00",
                 saturday_close="15:00",
                 sunday_closed=True,
             ),
