@@ -999,11 +999,19 @@ class LeadTimeApp(tk.Tk):
 
         btn_ana_export = ttk.Button(
             c_top,
-            text="📥 Exportar Relatório Analítico & Permanência (4 Abas)",
+            text="📥 Relatório Analítico (4 Abas)",
             style="Sync.TButton",
             command=self._handle_export_analytics_excel,
         )
         btn_ana_export.pack(side="right", padx=4)
+
+        btn_audit_export = ttk.Button(
+            c_top,
+            text="📑 Auditoria com Fórmulas (Excel)",
+            style="Secondary.TButton",
+            command=self._handle_export_audit_excel,
+        )
+        btn_audit_export.pack(side="right", padx=4)
 
         btn_ana_open_folder = ttk.Button(
             c_top,
@@ -2038,6 +2046,26 @@ class LeadTimeApp(tk.Tk):
             f"Relatório Analítico de Lead Time Semanal, Curva Horária, Sameday e Tempo de Permanência exportado com sucesso!\n\nArquivo:\n{out_file}",
         )
         self._safe_open_exported_file(out_file, title="Relatório Analítico")
+
+    def _handle_export_audit_excel(self) -> None:
+        """Exports the order-by-order audit spreadsheet with active formulas demonstrating inbound/outbound lead time."""
+        from services.audit_exporter import LeadTimeAuditExporter
+        selected_month = self.ana_month_combo.get().strip() or None
+        exporter = LeadTimeAuditExporter(repository=self.repo, output_dir=DEFAULT_OUTPUT_DIR)
+        try:
+            out_file = exporter.export_audit_spreadsheet(reference_month=selected_month)
+        except Exception as exc:
+            messagebox.showerror("Erro ao Exportar", f"Não foi possível gerar a planilha de auditoria:\n{exc}")
+            return
+
+        month_label = selected_month if selected_month else "Consolidado Geral"
+        messagebox.showinfo(
+            "Auditoria Gerada com Sucesso",
+            f"Planilha de Auditoria de Entradas e Saídas ({month_label}) gerada com êxito!\n\n"
+            f"Arquivo:\n{out_file}\n\n"
+            "As células de Permanência Bruta, Sameday e Médias contêm Fórmulas Nativas do Excel para comprovação junto à Shopee.",
+        )
+        self._safe_open_exported_file(out_file, title="Planilha de Auditoria de Lead Time")
 
     # =========================================================================
     # HELPERS & UI COMPONENTS

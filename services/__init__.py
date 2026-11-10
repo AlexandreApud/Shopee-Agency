@@ -15,6 +15,7 @@ from .analytics_engine import AnalyticsEngine
 from .sameday_calculator import SamedayCalculator
 from .schedule_manager import ScheduleManager
 from .dwell_time_calculator import DwellTimeCalculator
+from .audit_exporter import LeadTimeAuditExporter
 
 __all__ = [
     "BusinessCalendar",
@@ -32,5 +33,6 @@ __all__ = [
     "SamedayCalculator",
     "ScheduleManager",
     "DwellTimeCalculator",
+    "LeadTimeAuditExporter",
 ]
 

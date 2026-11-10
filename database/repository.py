@@ -220,6 +220,26 @@ class PackageRepository:
         conn.close()
         return df
 
+    def get_all_dropoff_orders(self) -> pd.DataFrame:
+        """
+        Returns a DataFrame of all drop-off orders stored across all months.
+        """
+        conn = get_db_connection()
+        query = "SELECT * FROM dropoff_orders ORDER BY inbound_time ASC;"
+        df = pd.read_sql_query(query, conn)
+        conn.close()
+        return df
+
+    def get_all_collection_orders(self) -> pd.DataFrame:
+        """
+        Returns a DataFrame of all collection orders stored across all months.
+        """
+        conn = get_db_connection()
+        query = "SELECT * FROM collection_orders ORDER BY inbound_time ASC;"
+        df = pd.read_sql_query(query, conn)
+        conn.close()
+        return df
+
     def get_total_records_count(self) -> Dict[str, int]:
         """
         Returns global counts of stored drop-off and collection packages.
