@@ -6,10 +6,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SPX Scanner" />
-  <title>SPX Scanner LAN - Recebimento &amp; Retirada</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=5" />
-  <!-- High-speed QR & 1D Barcode decoder compatible with iOS Safari WebRTC -->
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <title>SPX Scanner LAN - Recebimento</title>
+  <link rel="stylesheet" href="/static/css/styles.css?v=6" />
+  <!-- 360-degree orientation-invariant QR decoder (reads sideways & upside-down on iOS Safari) -->
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 </head>
 <body>
   <!-- Top Status Bar -->
@@ -37,19 +37,20 @@
           <div class="mode-icon">📦</div>
           <div class="mode-info">
             <h2>1. Receber Postagem (Vendedor)</h2>
-            <p>Postagens trazidas pelos vendedores (QR contínuo) e devoluções (código de barras).</p>
+            <p>Coleta ultrarrápida via API direta da Shopee para pacotes trazidos pelos vendedores.</p>
           </div>
         </button>
 
         <button id="btn-open-collection-receive" class="mode-card mode-collection-receive" type="button">
           <div class="mode-icon">🚚</div>
           <div class="mode-info">
-            <h2>2. Receber Retirada de Comprador</h2>
-            <p>Check-in dos pacotes recebidos para retirada de compradores na agência (self-collection-receive).</p>
+            <h2>2. Receber Postagem de Comprador (Retirada)</h2>
+            <p>Check-in dos pacotes recebidos para retirada de compradores na agência.</p>
           </div>
         </button>
 
-        <button id="btn-open-outbound" class="mode-card mode-outbound" type="button">
+        <!-- Temporarily hidden until operator validates buyer handover flow with a personal order -->
+        <button id="btn-open-outbound" class="mode-card mode-outbound hidden" type="button">
           <div class="mode-icon">🤝</div>
           <div class="mode-info">
             <h2>3. Entrega de Retirada (Comprador)</h2>
@@ -108,8 +109,19 @@
         <div id="inbound-reader" class="camera-viewport"></div>
         <div class="camera-controls">
           <button id="btn-inbound-camera-toggle" class="btn btn-primary" type="button">Ativar Câmera</button>
-          <button id="btn-inbound-torch" class="btn btn-secondary hidden" type="button">🔦 Flash</button>
+          <button id="btn-inbound-torch" class="btn btn-secondary" type="button">🔦 Flash: OFF</button>
+          <button id="btn-inbound-test-beep" class="btn btn-dark" type="button" title="Testar som de bip">🔊 Bip</button>
         </div>
+      </div>
+
+      <!-- Highlighted Last Scanned Tracking Code -->
+      <div id="inbound-last-card" class="last-scan-card hidden">
+        <div class="last-scan-header">
+          <span class="label-xs">ÚLTIMO CÓDIGO BIPADO</span>
+          <span id="inbound-last-badge" class="pill pill-green">OK</span>
+        </div>
+        <div id="inbound-last-code" class="last-scan-code">-</div>
+        <div id="inbound-last-meta" class="last-scan-meta">-</div>
       </div>
 
       <!-- Last Scan Feedback Toast -->
@@ -162,7 +174,18 @@
         <div id="colrec-reader" class="camera-viewport"></div>
         <div class="camera-controls">
           <button id="btn-colrec-camera-toggle" class="btn btn-primary" type="button">Ativar Câmera QR</button>
+          <button id="btn-colrec-torch" class="btn btn-secondary" type="button">🔦 Flash: OFF</button>
+          <button id="btn-colrec-test-beep" class="btn btn-dark" type="button" title="Testar som de bip">🔊 Bip</button>
         </div>
+      </div>
+
+      <div id="colrec-last-card" class="last-scan-card hidden">
+        <div class="last-scan-header">
+          <span class="label-xs">ÚLTIMO CÓDIGO BIPADO</span>
+          <span id="colrec-last-badge" class="pill pill-green">OK</span>
+        </div>
+        <div id="colrec-last-code" class="last-scan-code">-</div>
+        <div id="colrec-last-meta" class="last-scan-meta">-</div>
       </div>
 
       <div id="colrec-feedback" class="scan-feedback hidden"></div>
@@ -281,6 +304,6 @@
   </div>
 
   <!-- Application Modules -->
-  <script type="module" src="/static/js/app.js?v=5"></script>
+  <script type="module" src="/static/js/app.js?v=6"></script>
 </body>
 </html>

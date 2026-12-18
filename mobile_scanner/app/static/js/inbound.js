@@ -4,9 +4,9 @@
  * - Return barcodes trigger the printable thermal label modal popup.
  */
 
-import { api } from "./api.js?v=5";
-import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=5";
-import { CameraScanner } from "./scanner.js?v=5";
+import { api } from "./api.js?v=6";
+import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=6";
+import { CameraScanner } from "./scanner.js?v=6";
 
 export class InboundControllerUI {
   constructor() {
@@ -22,8 +22,14 @@ export class InboundControllerUI {
     this.taskBadgeEl = document.getElementById("inbound-task-badge");
     this.completeBtn = document.getElementById("btn-inbound-complete");
     this.feedbackEl = document.getElementById("inbound-feedback");
+    this.lastCardEl = document.getElementById("inbound-last-card");
+    this.lastBadgeEl = document.getElementById("inbound-last-badge");
+    this.lastCodeEl = document.getElementById("inbound-last-code");
+    this.lastMetaEl = document.getElementById("inbound-last-meta");
     this.historyEl = document.getElementById("inbound-history-list");
     this.cameraBtn = document.getElementById("btn-inbound-camera-toggle");
+    this.torchBtn = document.getElementById("btn-inbound-torch");
+    this.testBeepBtn = document.getElementById("btn-inbound-test-beep");
     this.manualForm = document.getElementById("inbound-manual-form");
     this.manualInput = document.getElementById("inbound-manual-input");
     this.resetBtn = document.getElementById("btn-inbound-reset");
@@ -41,6 +47,7 @@ export class InboundControllerUI {
     this.scanner = new CameraScanner("inbound-reader", {
       qrOnly: false,
       onDecode: (code, format) => this.handleScan(code, format),
+      onTorchChange: (isOn, available) => this.updateTorchButton(isOn, available),
     });
 
     this.bindEvents();
@@ -54,6 +61,21 @@ export class InboundControllerUI {
       } else {
         await this.startCamera();
       }
+    });
+
+    this.torchBtn?.addEventListener("click", async () => {
+      unlockAudio();
+      try {
+        await this.scanner.toggleTorch();
+      } catch (err) {
+        this.showFeedback(err.message, "error");
+      }
+    });
+
+    this.testBeepBtn?.addEventListener("click", () => {
+      unlockAudio();
+      playDropoffBeep();
+      this.showFeedback("🔊 Bip ativado! (Se não ouviu, verifique a chave lateral de silencioso do iPhone)", "success");
     });
 
     this.manualForm.addEventListener("submit", async (e) => {
@@ -174,12 +196,14 @@ export class InboundControllerUI {
 
       if (!result.success) {
         playErrorBeep();
+        this.showLastScanned(code, false, result.message);
         this.showFeedback(result.message, "error");
         return;
       }
 
       if (result.requires_print && result.label) {
         playReturnAlertBeep();
+        this.showLastScanned(result.code, true, result.sender_name ? `Devolução • ${result.sender_name}` : "Devolução recebida");
         this.showFeedback(result.message, "return");
         this.openPrintModal(
           result.code,
@@ -189,6 +213,11 @@ export class InboundControllerUI {
         );
       } else {
         playDropoffBeep();
+        this.showLastScanned(
+          result.code,
+          true,
+          result.sender_name ? `Vendedor: ${result.sender_name}` : "Postagem recebida na Shopee"
+        );
         this.showFeedback(`✅ ${result.message}`, "success");
       }
 
@@ -251,6 +280,23 @@ export class InboundControllerUI {
       this.completeBtn.disabled = false;
       this.completeBtn.textContent = "✅ Concluir Recebimento (Fechar Tarefa)";
     }
+  }
+
+  updateTorchButton(isOn, available) {
+    if (!this.torchBtn) return;
+    this.torchBtn.disabled = !available;
+    this.torchBtn.textContent = isOn ? "🔦 Flash: ON" : "🔦 Flash: OFF";
+    this.torchBtn.classList.toggle("btn-torch-on", Boolean(isOn));
+  }
+
+  showLastScanned(code, isSuccess, metaText) {
+    if (!this.lastCardEl) return;
+    this.lastCardEl.classList.remove("hidden");
+    this.lastCardEl.classList.toggle("last-scan-error", !isSuccess);
+    this.lastCodeEl.textContent = code;
+    this.lastMetaEl.textContent = metaText || "";
+    this.lastBadgeEl.textContent = isSuccess ? "RECEBIDO" : "RECUSADO";
+    this.lastBadgeEl.className = isSuccess ? "pill pill-green" : "pill pill-orange";
   }
 
   showFeedback(message, variant) {

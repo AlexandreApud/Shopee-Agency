@@ -263,8 +263,37 @@ html, body {
 
 .camera-viewport {
   width: 100%;
-  min-height: 250px;
+  min-height: 260px;
   background: #000;
+  position: relative;
+}
+
+.native-cam-wrap {
+  position: relative;
+  width: 100%;
+  height: 280px;
+  overflow: hidden;
+  background: #000;
+}
+
+.native-cam-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.native-cam-reticle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 210px;
+  height: 210px;
+  transform: translate(-50%, -50%);
+  border: 2.5px solid rgba(74, 222, 128, 0.85);
+  border-radius: 16px;
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.35);
+  pointer-events: none;
 }
 
 .camera-controls {
@@ -272,6 +301,47 @@ html, body {
   gap: 8px;
   padding: 10px;
   background: var(--surface);
+}
+
+.btn-torch-on {
+  background: #f59e0b !important;
+  color: #0f172a !important;
+}
+
+/* Highlighted Last Scanned Code Banner */
+.last-scan-card {
+  background: #0b1220;
+  border: 2px solid #4ade80;
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.last-scan-card.last-scan-error {
+  border-color: #f87171;
+  background: rgba(127, 29, 29, 0.25);
+}
+
+.last-scan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.last-scan-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.8px;
+  color: #ffffff;
+  word-break: break-all;
+}
+
+.last-scan-meta {
+  font-size: 13px;
+  color: #cbd5e1;
+  margin-top: 4px;
 }
 
 /* Inputs & Buttons (16px font prevents iOS Safari auto-zoom on focus) */

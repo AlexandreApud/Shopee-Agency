@@ -4,9 +4,9 @@
  * continuous QR scanning of incoming buyer-pickup packages arriving at the agency.
  */
 
-import { api } from "./api.js?v=5";
-import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=5";
-import { CameraScanner } from "./scanner.js?v=5";
+import { api } from "./api.js?v=6";
+import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=6";
+import { CameraScanner } from "./scanner.js?v=6";
 
 export class CollectionReceiveControllerUI {
   constructor() {
@@ -16,8 +16,14 @@ export class CollectionReceiveControllerUI {
 
     this.totalEl = document.getElementById("colrec-total-count");
     this.feedbackEl = document.getElementById("colrec-feedback");
+    this.lastCardEl = document.getElementById("colrec-last-card");
+    this.lastBadgeEl = document.getElementById("colrec-last-badge");
+    this.lastCodeEl = document.getElementById("colrec-last-code");
+    this.lastMetaEl = document.getElementById("colrec-last-meta");
     this.historyEl = document.getElementById("colrec-history-list");
     this.cameraBtn = document.getElementById("btn-colrec-camera-toggle");
+    this.torchBtn = document.getElementById("btn-colrec-torch");
+    this.testBeepBtn = document.getElementById("btn-colrec-test-beep");
     this.manualForm = document.getElementById("colrec-manual-form");
     this.manualInput = document.getElementById("colrec-manual-input");
     this.resetBtn = document.getElementById("btn-colrec-reset");
@@ -25,6 +31,7 @@ export class CollectionReceiveControllerUI {
     this.scanner = new CameraScanner("colrec-reader", {
       qrOnly: false,
       onDecode: (code) => this.handleScan(code),
+      onTorchChange: (isOn, available) => this.updateTorchButton(isOn, available),
     });
 
     this.bindEvents();
@@ -38,6 +45,21 @@ export class CollectionReceiveControllerUI {
       } else {
         await this.startCamera();
       }
+    });
+
+    this.torchBtn?.addEventListener("click", async () => {
+      unlockAudio();
+      try {
+        await this.scanner.toggleTorch();
+      } catch (err) {
+        this.showFeedback(err.message, "error");
+      }
+    });
+
+    this.testBeepBtn?.addEventListener("click", () => {
+      unlockAudio();
+      playDropoffBeep();
+      this.showFeedback("🔊 Bip ativado!", "success");
     });
 
     this.manualForm.addEventListener("submit", async (e) => {
@@ -106,11 +128,13 @@ export class CollectionReceiveControllerUI {
 
       if (!result.success) {
         playErrorBeep();
+        this.showLastScanned(code, false, result.message);
         this.showFeedback(result.message, "error");
         return;
       }
 
       playDropoffBeep();
+      this.showLastScanned(result.code, true, result.shelf_location || "Check-in de retirada concluído");
       this.showFeedback(`✅ ${result.message}`, "success");
 
       const summary = await api.getCollectionReceiveSummary();
@@ -121,6 +145,23 @@ export class CollectionReceiveControllerUI {
     } finally {
       this.inFlight = false;
     }
+  }
+
+  updateTorchButton(isOn, available) {
+    if (!this.torchBtn) return;
+    this.torchBtn.disabled = !available;
+    this.torchBtn.textContent = isOn ? "🔦 Flash: ON" : "🔦 Flash: OFF";
+    this.torchBtn.classList.toggle("btn-torch-on", Boolean(isOn));
+  }
+
+  showLastScanned(code, isSuccess, metaText) {
+    if (!this.lastCardEl) return;
+    this.lastCardEl.classList.remove("hidden");
+    this.lastCardEl.classList.toggle("last-scan-error", !isSuccess);
+    this.lastCodeEl.textContent = code;
+    this.lastMetaEl.textContent = metaText || "";
+    this.lastBadgeEl.textContent = isSuccess ? "RECEBIDO" : "RECUSADO";
+    this.lastBadgeEl.className = isSuccess ? "pill pill-green" : "pill pill-orange";
   }
 
   showFeedback(message, variant) {

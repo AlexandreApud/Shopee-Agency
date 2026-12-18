@@ -31,6 +31,7 @@ from app.interfaces.shopee_driver import (
 from app.models.schemas import PackageKind, ScanFormat
 from app.utils.label_store import build_thermal_return_label_html
 from app.utils.logging_setup import record_event
+from app.utils.spx_error_translator import translate_spx_error
 
 logger = logging.getLogger("spx_scanner.playwright")
 T = TypeVar("T")
@@ -568,13 +569,17 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             payload={"order_id": normalized, "receive_task_id": task_id},
         )
         if check_resp.get("retcode") != 0:
-            spx_err = str(check_resp.get("message") or "Pacote recusado pela Shopee").strip()
+            pt_message = translate_spx_error(
+                retcode=check_resp.get("retcode"),
+                raw_message=check_resp.get("message"),
+                tracking_code=normalized,
+            )
             return DriverInboundResult(
                 success=False,
                 tracking_code=normalized,
                 package_kind=PackageKind.UNKNOWN,
                 receive_task_id=task_id,
-                message=f"Shopee SPX recusou {normalized}: {spx_err}",
+                message=pt_message,
             )
 
         check_data = check_resp.get("data") or {}
@@ -593,13 +598,17 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             },
         )
         if add_resp.get("retcode") != 0:
-            spx_err = str(add_resp.get("message") or "Falha ao adicionar pacote na tarefa").strip()
+            pt_message = translate_spx_error(
+                retcode=add_resp.get("retcode"),
+                raw_message=add_resp.get("message"),
+                tracking_code=normalized,
+            )
             return DriverInboundResult(
                 success=False,
                 tracking_code=normalized,
                 package_kind=PackageKind.UNKNOWN,
                 receive_task_id=task_id,
-                message=f"Erro ao receber {normalized}: {spx_err}",
+                message=pt_message,
             )
 
         add_data = add_resp.get("data") or {}
@@ -808,7 +817,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             return DriverCollectionReceiveResult(
                 success=False,
                 tracking_code=normalized,
-                message=f"Shopee SPX recusou entrada de retirada {normalized}: {api_msg or 'Erro na API'}",
+                message=translate_spx_error(None, api_msg, normalized),
             )
 
         toast_err = self._extract_visible_error_toast(page)
@@ -816,7 +825,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             return DriverCollectionReceiveResult(
                 success=False,
                 tracking_code=normalized,
-                message=f"Shopee SPX recusou entrada de retirada {normalized}: {toast_err}",
+                message=translate_spx_error(None, toast_err, normalized),
             )
 
         shelf = str(
