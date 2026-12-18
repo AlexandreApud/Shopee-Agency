@@ -39,6 +39,7 @@ class Settings:
     shopee_portal_base_url: str
     shopee_login_path: str
     shopee_inbound_task_path: str
+    shopee_collection_receive_path: str
     shopee_outbound_collection_path: str
 
     playwright_headless: bool
@@ -64,8 +65,13 @@ class Settings:
 
     @property
     def shopee_inbound_url(self) -> str:
-        """Returns the full Shopee SPX inbound receive-task URL."""
+        """Returns the full Shopee SPX inbound receive-task URL (seller drop-off & return)."""
         return f"{self.shopee_portal_base_url.rstrip('/')}{self.shopee_inbound_task_path}"
+
+    @property
+    def shopee_collection_receive_url(self) -> str:
+        """Returns the full Shopee SPX self-collection check-in URL (buyer pickup arrival)."""
+        return f"{self.shopee_portal_base_url.rstrip('/')}{self.shopee_collection_receive_path}"
 
     @property
     def shopee_outbound_url(self) -> str:
@@ -97,6 +103,9 @@ def get_settings() -> Settings:
         shopee_portal_base_url=os.environ.get("SHOPEE_PORTAL_BASE_URL", "https://sp.spx.shopee.com.br"),
         shopee_login_path=os.environ.get("SHOPEE_LOGIN_PATH", "/login"),
         shopee_inbound_task_path=os.environ.get("SHOPEE_INBOUND_TASK_PATH", "/inbound-management/receive-task"),
+        shopee_collection_receive_path=os.environ.get(
+            "SHOPEE_COLLECTION_RECEIVE_PATH", "/inbound-management/self-collection-receive-new"
+        ),
         shopee_outbound_collection_path=os.environ.get(
             "SHOPEE_OUTBOUND_COLLECTION_PATH", "/outbound-management/self-collection-outbound"
         ),

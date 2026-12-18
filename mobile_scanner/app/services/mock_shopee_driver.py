@@ -9,6 +9,7 @@ import uuid
 from typing import Dict
 
 from app.interfaces.shopee_driver import (
+    DriverCollectionReceiveResult,
     DriverInboundResult,
     DriverOutboundCompleteResult,
     DriverOutboundPackage,
@@ -40,6 +41,21 @@ class MockShopeeGateway(IShopeeGateway):
 
     def ensure_inbound_task_ready(self) -> bool:
         return True
+
+    def ensure_collection_receive_ready(self) -> bool:
+        return True
+
+    def submit_collection_receive_scan(self, code: str) -> DriverCollectionReceiveResult:
+        """Simulates checking in a buyer-collection parcel arriving from the Shopee truck."""
+        normalized = code.strip().upper()
+        shelf_num = (sum(ord(ch) for ch in normalized) % 12) + 1
+        shelf = f"Prateleira B-{shelf_num:02d}"
+        return DriverCollectionReceiveResult(
+            success=True,
+            tracking_code=normalized,
+            shelf_location=shelf,
+            message=f"Retirada {normalized} recebida na agência ({shelf}).",
+        )
 
     @staticmethod
     def _is_return_code(code: str, scan_format: ScanFormat) -> bool:

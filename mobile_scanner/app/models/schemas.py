@@ -130,6 +130,32 @@ class OutboundCompleteResponse(BaseModel):
     message: str
 
 
+class CollectionReceiveScanRequest(BaseModel):
+    """Request body sent when scanning an incoming buyer-collection parcel (truck check-in)."""
+
+    code: str = Field(..., min_length=3, max_length=128, description="Scanned parcel QR/tracking code")
+
+
+class CollectionReceiveScanResponse(BaseModel):
+    """Response returned after checking in a buyer-collection parcel at the agency."""
+
+    success: bool
+    code: str
+    shelf_location: Optional[str] = None
+    duplicate_suppressed: bool = False
+    message: str
+    scanned_at: datetime
+    session_total_count: int
+
+
+class CollectionReceiveSessionSummary(BaseModel):
+    """Summary of buyer-collection parcels checked in during the current session."""
+
+    task_active: bool
+    total_scanned: int
+    recent_items: List[CollectionReceiveScanResponse] = Field(default_factory=list)
+
+
 class SystemStatusResponse(BaseModel):
     """Health and diagnostic status of the scanner server and Shopee gateway."""
 
@@ -140,6 +166,7 @@ class SystemStatusResponse(BaseModel):
     lan_ip: str
     access_url: str
     inbound_url: str
+    collection_receive_url: str
     outbound_url: str
     message: str
 

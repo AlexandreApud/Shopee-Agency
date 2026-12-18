@@ -13,11 +13,27 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config.settings import Settings, get_settings
-from app.controllers import InboundController, OutboundController, SystemController
+from app.controllers import (
+    CollectionReceiveController,
+    InboundController,
+    OutboundController,
+    SystemController,
+)
 from app.interfaces.shopee_driver import IShopeeGateway
 from app.middleware import RequestLoggingMiddleware
-from app.routes import build_inbound_router, build_outbound_router, build_system_router
-from app.services import InboundService, OutboundService, PrintQueueService, create_shopee_gateway
+from app.routes import (
+    build_collection_receive_router,
+    build_inbound_router,
+    build_outbound_router,
+    build_system_router,
+)
+from app.services import (
+    CollectionReceiveService,
+    InboundService,
+    OutboundService,
+    PrintQueueService,
+    create_shopee_gateway,
+)
 from app.utils.label_store import LabelStore
 from app.utils.logging_setup import configure_logging, record_event
 
@@ -56,9 +72,14 @@ def create_app(
         print_queue=print_queue,
         auto_print_returns=resolved_settings.auto_print_returns,
     )
+    collection_receive_service = CollectionReceiveService(
+        gateway=resolved_gateway,
+        debounce_seconds=resolved_settings.scan_debounce_seconds,
+    )
     outbound_service = OutboundService(gateway=resolved_gateway)
 
     inbound_controller = InboundController(inbound_service=inbound_service)
+    collection_receive_controller = CollectionReceiveController(service=collection_receive_service)
     outbound_controller = OutboundController(outbound_service=outbound_service)
     system_controller = SystemController(settings=resolved_settings, gateway=resolved_gateway)
 
@@ -78,6 +99,7 @@ def create_app(
 
     app.include_router(build_system_router(system_controller))
     app.include_router(build_inbound_router(inbound_controller))
+    app.include_router(build_collection_receive_router(collection_receive_controller))
     app.include_router(build_outbound_router(outbound_controller))
 
     static_dir = Path(__file__).resolve().parent / "static"

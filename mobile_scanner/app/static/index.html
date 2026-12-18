@@ -36,16 +36,24 @@
         <button id="btn-open-inbound" class="mode-card mode-inbound" type="button">
           <div class="mode-icon">📦</div>
           <div class="mode-info">
-            <h2>Receber Postagem / Devolução</h2>
-            <p>Escaneia QR Code (postagem contínua) e Código de Barras (devolução com pop-up de etiqueta).</p>
+            <h2>1. Receber Postagem (Vendedor)</h2>
+            <p>Postagens trazidas pelos vendedores (QR contínuo) e devoluções (código de barras).</p>
+          </div>
+        </button>
+
+        <button id="btn-open-collection-receive" class="mode-card mode-collection-receive" type="button">
+          <div class="mode-icon">🚚</div>
+          <div class="mode-info">
+            <h2>2. Receber Retirada de Comprador</h2>
+            <p>Check-in dos pacotes recebidos para retirada de compradores na agência (self-collection-receive).</p>
           </div>
         </button>
 
         <button id="btn-open-outbound" class="mode-card mode-outbound" type="button">
           <div class="mode-icon">🤝</div>
           <div class="mode-info">
-            <h2>Retirada de Comprador</h2>
-            <p>Cria tarefa de expedição pelo código do cliente, confere o QR Code do pacote e conclui a saída.</p>
+            <h2>3. Entrega de Retirada (Comprador)</h2>
+            <p>Valida o código do cliente na Shopee, escaneia o QR Code do pacote e conclui a saída.</p>
           </div>
         </button>
       </div>
@@ -121,6 +129,49 @@
         <h3>Últimos Pacotes Bipados</h3>
         <ul id="inbound-history-list" class="scan-list">
           <li class="empty-item">Nenhum pacote bipado nesta sessão.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- COLLECTION RECEIVE VIEW (Recebimento de Retirada de Comprador) -->
+    <section id="view-collection-receive" class="view">
+      <div class="view-toolbar">
+        <button id="btn-colrec-back" class="btn-back" type="button">← Voltar</button>
+        <div class="toolbar-title">Receber Retirada de Comprador</div>
+        <button id="btn-colrec-reset" class="btn-ghost" type="button">Limpar</button>
+      </div>
+
+      <div class="stats-strip" style="grid-template-columns: 1fr;">
+        <div class="stat-box">
+          <span class="stat-label">Pacotes de Retirada Recebidos</span>
+          <strong id="colrec-total-count" class="stat-val text-green">0</strong>
+        </div>
+      </div>
+
+      <div class="scanner-card">
+        <div id="colrec-reader" class="camera-viewport"></div>
+        <div class="camera-controls">
+          <button id="btn-colrec-camera-toggle" class="btn btn-primary" type="button">Ativar Câmera QR</button>
+        </div>
+      </div>
+
+      <div id="colrec-feedback" class="scan-feedback hidden"></div>
+
+      <form id="colrec-manual-form" class="manual-row" autocomplete="off">
+        <input
+          id="colrec-manual-input"
+          type="text"
+          class="text-input"
+          placeholder="Digitar QR/rastreio da retirada..."
+          autocapitalize="characters"
+        />
+        <button type="submit" class="btn btn-dark">Receber</button>
+      </form>
+
+      <div class="card history-card">
+        <h3>Últimas Retiradas Recebidas (Check-in)</h3>
+        <ul id="colrec-history-list" class="scan-list">
+          <li class="empty-item">Nenhum pacote de retirada bipado nesta sessão.</li>
         </ul>
       </div>
     </section>

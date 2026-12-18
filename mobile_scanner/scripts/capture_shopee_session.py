@@ -109,7 +109,12 @@ def _capture_dom_snapshot(page, settings) -> None:
     diag_dir.mkdir(parents=True, exist_ok=True)
     snapshot = {}
 
-    for key, url in [("inbound", settings.shopee_inbound_url), ("outbound", settings.shopee_outbound_url)]:
+    targets = [
+        ("inbound_dropoff", settings.shopee_inbound_url),
+        ("inbound_collection_receive", settings.shopee_collection_receive_url),
+        ("outbound_self_collection", settings.shopee_outbound_url),
+    ]
+    for key, url in targets:
         print(f"[+] Inspecionando DOM de {key}: {url}")
         page.goto(url, wait_until="domcontentloaded", timeout=30000)
         page.wait_for_timeout(3000)

@@ -5,6 +5,7 @@ Service layer exports and Shopee gateway factory.
 from app.config.settings import Settings
 from app.interfaces.shopee_driver import IShopeeGateway
 from .inbound_service import InboundService
+from .collection_receive_service import CollectionReceiveService
 from .outbound_service import OutboundService
 from .mock_shopee_driver import MockShopeeGateway
 from .playwright_shopee_driver import PlaywrightShopeeGateway
@@ -23,6 +24,7 @@ def create_shopee_gateway(settings: Settings) -> IShopeeGateway:
 
 __all__ = [
     "InboundService",
+    "CollectionReceiveService",
     "OutboundService",
     "MockShopeeGateway",
     "PlaywrightShopeeGateway",

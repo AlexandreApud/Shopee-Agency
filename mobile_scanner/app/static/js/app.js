@@ -4,22 +4,26 @@
 
 import { api } from "./api.js";
 import { unlockAudio } from "./audio.js";
+import { CollectionReceiveControllerUI } from "./collection_receive.js";
 import { InboundControllerUI } from "./inbound.js";
 import { OutboundControllerUI } from "./outbound.js";
 
 const views = {
   home: document.getElementById("view-home"),
   inbound: document.getElementById("view-inbound"),
+  collectionReceive: document.getElementById("view-collection-receive"),
   outbound: document.getElementById("view-outbound"),
 };
 
 const inboundUI = new InboundControllerUI();
+const collectionReceiveUI = new CollectionReceiveControllerUI();
 const outboundUI = new OutboundControllerUI();
 
 let currentView = "home";
 
 async function switchView(nextView) {
   if (currentView === "inbound") await inboundUI.leaveView();
+  if (currentView === "collectionReceive") await collectionReceiveUI.leaveView();
   if (currentView === "outbound") await outboundUI.leaveView();
 
   Object.values(views).forEach((el) => el.classList.remove("active"));
@@ -27,6 +31,7 @@ async function switchView(nextView) {
   currentView = nextView;
 
   if (nextView === "inbound") await inboundUI.enterView();
+  if (nextView === "collectionReceive") await collectionReceiveUI.enterView();
   if (nextView === "outbound") await outboundUI.enterView();
 }
 
@@ -69,12 +74,22 @@ function bindNavigation() {
     switchView("inbound");
   });
 
+  document.getElementById("btn-open-collection-receive").addEventListener("click", () => {
+    unlockAudio();
+    switchView("collectionReceive");
+  });
+
   document.getElementById("btn-open-outbound").addEventListener("click", () => {
     unlockAudio();
     switchView("outbound");
   });
 
   document.getElementById("btn-inbound-back").addEventListener("click", () => {
+    switchView("home");
+    refreshSystemStatus();
+  });
+
+  document.getElementById("btn-colrec-back").addEventListener("click", () => {
     switchView("home");
     refreshSystemStatus();
   });

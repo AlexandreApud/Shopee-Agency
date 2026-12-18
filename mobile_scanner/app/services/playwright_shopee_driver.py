@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from app.config.settings import Settings
 from app.interfaces.shopee_driver import (
+    DriverCollectionReceiveResult,
     DriverInboundResult,
     DriverOutboundCompleteResult,
     DriverOutboundPackage,
@@ -49,6 +50,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         self._browser: Any = None
         self._context: Any = None
         self._inbound_page: Any = None
+        self._collection_receive_page: Any = None
         self._outbound_page: Any = None
         self._active_outbound_tasks: Dict[str, DriverOutboundTask] = {}
 
@@ -355,6 +357,99 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         return False
 
     # -------------------------------------------------------------------------
+    # SELF-COLLECTION RECEIVE WORKFLOW (/inbound-management/self-collection-receive-new)
+    # -------------------------------------------------------------------------
+    def ensure_collection_receive_ready(self) -> bool:
+        return self._run_on_worker(self._ensure_collection_receive_ready_sync)
+
+    def _ensure_collection_receive_ready_sync(self) -> bool:
+        context = self._ensure_browser_context()
+        if self._collection_receive_page is None or self._collection_receive_page.is_closed():
+            self._collection_receive_page = context.new_page()
+            self._collection_receive_page.set_default_timeout(self._settings.playwright_timeout_ms)
+
+        page = self._collection_receive_page
+        target_url = self._settings.shopee_collection_receive_url
+        if self._settings.shopee_collection_receive_path not in (page.url or ""):
+            page.goto(target_url, wait_until="domcontentloaded")
+            page.wait_for_timeout(1500)
+            self._assert_not_redirected_to_login(page)
+
+        # Click any start/receive button if the page requires opening a check-in task
+        start_selectors = [
+            "button:has-text('Receber Retirada')",
+            "button:has-text('Receber Pacotes')",
+            "button:has-text('Iniciar')",
+            "button:has-text('Check-in')",
+            "button:has-text('Receber')",
+        ]
+        self._click_first_visible(page, start_selectors, timeout_ms=2000)
+        return True
+
+    def submit_collection_receive_scan(self, code: str) -> DriverCollectionReceiveResult:
+        return self._run_on_worker(lambda: self._submit_collection_receive_scan_sync(code))
+
+    def _submit_collection_receive_scan_sync(self, code: str) -> DriverCollectionReceiveResult:
+        normalized = code.strip().upper()
+        self._ensure_collection_receive_ready_sync()
+        page = self._collection_receive_page
+        self._assert_not_redirected_to_login(page)
+
+        input_selectors = [
+            "input[placeholder*='rastreio' i]",
+            "input[placeholder*='código' i]",
+            "input[placeholder*='pacote' i]",
+            "input[placeholder*='scan' i]",
+            "input[placeholder*='tracking' i]",
+            "input[placeholder*='AWB' i]",
+            "input[type='text']:visible",
+        ]
+        scan_input = self._find_first_visible_input(page, input_selectors, timeout_ms=5000)
+        if scan_input is None:
+            diag = self._save_diagnostic_screenshot(page, "collection_receive_input_missing")
+            return DriverCollectionReceiveResult(
+                success=False,
+                tracking_code=normalized,
+                message=(
+                    "Campo de leitura não localizado em 'self-collection-receive-new'. "
+                    f"Diagnóstico salvo em: {diag.name if diag else 'N/A'}"
+                ),
+            )
+
+        scan_input.click()
+        scan_input.fill("")
+        scan_input.fill(normalized)
+        scan_input.press("Enter")
+        page.wait_for_timeout(1000)
+
+        error_selectors = [
+            ".ssc-message-error",
+            ".ant-message-error",
+            "[role='alert']:has-text('erro')",
+            "[role='alert']:has-text('inválido')",
+            "[role='alert']:has-text('não encontrado')",
+        ]
+        for err_sel in error_selectors:
+            try:
+                loc = page.locator(err_sel).first
+                if loc.is_visible(timeout=200):
+                    err_text = (loc.inner_text() or "").strip()
+                    if err_text:
+                        return DriverCollectionReceiveResult(
+                            success=False,
+                            tracking_code=normalized,
+                            message=f"Shopee SPX recusou entrada de retirada {normalized}: {err_text}",
+                        )
+            except Exception:
+                continue
+
+        return DriverCollectionReceiveResult(
+            success=True,
+            tracking_code=normalized,
+            message=f"Pacote de retirada {normalized} recebido com sucesso no Shopee SPX.",
+        )
+
+    # -------------------------------------------------------------------------
     # OUTBOUND WORKFLOW (Self-Collection at /outbound-management/self-collection-outbound)
     # -------------------------------------------------------------------------
     def create_outbound_task(self, pickup_code: str) -> DriverOutboundTask:
@@ -585,6 +680,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         self._browser = None
         self._playwright = None
         self._inbound_page = None
+        self._collection_receive_page = None
         self._outbound_page = None
 
     def close(self) -> None:

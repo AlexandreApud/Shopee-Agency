@@ -51,6 +51,7 @@ def test_system_controller_records_safari_client_log_and_tails(tmp_path: Path):
         shopee_portal_base_url="https://sp.spx.shopee.com.br",
         shopee_login_path="/login",
         shopee_inbound_task_path="/inbound-management/receive-task",
+        shopee_collection_receive_path="/inbound-management/self-collection-receive-new",
         shopee_outbound_collection_path="/outbound-management/self-collection-outbound",
         playwright_headless=True,
         playwright_timeout_ms=10000,

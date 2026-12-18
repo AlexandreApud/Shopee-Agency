@@ -23,6 +23,7 @@ def _build_test_settings(tmp_path: Path) -> Settings:
         shopee_portal_base_url="https://sp.spx.shopee.com.br",
         shopee_login_path="/login",
         shopee_inbound_task_path="/inbound-management/receive-task",
+        shopee_collection_receive_path="/inbound-management/self-collection-receive-new",
         shopee_outbound_collection_path="/outbound-management/self-collection-outbound",
         playwright_headless=True,
         playwright_timeout_ms=10000,
@@ -50,6 +51,7 @@ def test_system_controller_reports_https_lan_url(tmp_path: Path):
     assert status.driver_mode == "mock"
     assert status.access_url == "https://192.168.1.50:8443"
     assert status.inbound_url == "https://sp.spx.shopee.com.br/inbound-management/receive-task"
+    assert status.collection_receive_url == "https://sp.spx.shopee.com.br/inbound-management/self-collection-receive-new"
     assert status.outbound_url == "https://sp.spx.shopee.com.br/outbound-management/self-collection-outbound"
 
 
@@ -88,6 +90,10 @@ def test_fastapi_factory_registers_expected_routes(tmp_path: Path):
     assert "/api/inbound/reset" in paths
     assert "/api/inbound/labels/{label_id}" in paths
     assert "/api/inbound/labels/{label_id}/print" in paths
+    assert "/api/collection-receive/start" in paths
+    assert "/api/collection-receive/scan" in paths
+    assert "/api/collection-receive/summary" in paths
+    assert "/api/collection-receive/reset" in paths
     assert "/api/outbound/lookup" in paths
     assert "/api/outbound/scan" in paths
     assert "/api/outbound/complete" in paths

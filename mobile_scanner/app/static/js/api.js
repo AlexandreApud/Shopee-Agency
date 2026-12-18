@@ -50,6 +50,25 @@ export const api = {
     });
   },
 
+  startCollectionReceiveSession() {
+    return requestJson("/api/collection-receive/start", { method: "POST" });
+  },
+
+  getCollectionReceiveSummary() {
+    return requestJson("/api/collection-receive/summary");
+  },
+
+  resetCollectionReceiveSession() {
+    return requestJson("/api/collection-receive/reset", { method: "POST" });
+  },
+
+  submitCollectionReceiveScan(code) {
+    return requestJson("/api/collection-receive/scan", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+  },
+
   lookupOutboundPickupCode(pickupCode) {
     return requestJson("/api/outbound/lookup", {
       method: "POST",

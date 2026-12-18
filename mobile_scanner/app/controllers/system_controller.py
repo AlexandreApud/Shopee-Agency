@@ -39,6 +39,7 @@ class SystemController:
             lan_ip=lan_ip,
             access_url=access_url,
             inbound_url=self._settings.shopee_inbound_url,
+            collection_receive_url=self._settings.shopee_collection_receive_url,
             outbound_url=self._settings.shopee_outbound_url,
             message=message,
         )

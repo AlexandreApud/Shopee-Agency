@@ -64,11 +64,22 @@ class DriverOutboundCompleteResult:
     message: str = ""
 
 
+@dataclass
+class DriverCollectionReceiveResult:
+    """Low-level result returned after checking in an incoming buyer-collection parcel."""
+
+    success: bool
+    tracking_code: str
+    shelf_location: Optional[str] = None
+    message: str = ""
+
+
 class IShopeeGateway(ABC):
     """
     Gateway interface encapsulating all interactions with Shopee SPX web portal:
-    1. Inbound receiving task (Drop-off & Return)
-    2. Outbound self-collection task (Lookup -> Scan -> Complete)
+    1. Inbound receiving task (Drop-off & Return at /inbound-management/receive-task)
+    2. Self-collection check-in (Incoming buyer pickup parcels at /inbound-management/self-collection-receive-new)
+    3. Outbound self-collection task (Lookup -> Scan -> Complete at /outbound-management/self-collection-outbound)
     """
 
     @abstractmethod
@@ -86,6 +97,14 @@ class IShopeeGateway(ABC):
     @abstractmethod
     def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
         """Submits a scanned drop-off QR code or return barcode to the inbound receiving input."""
+
+    @abstractmethod
+    def ensure_collection_receive_ready(self) -> bool:
+        """Opens/activates the self-collection check-in screen on inbound-management/self-collection-receive-new."""
+
+    @abstractmethod
+    def submit_collection_receive_scan(self, code: str) -> DriverCollectionReceiveResult:
+        """Submits a scanned parcel QR code into the self-collection check-in screen."""
 
     @abstractmethod
     def create_outbound_task(self, pickup_code: str) -> DriverOutboundTask:
