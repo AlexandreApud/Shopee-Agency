@@ -14,7 +14,9 @@ def detect_lan_ip(override_ip: Optional[str] = None) -> str:
     where container IP differs from the host LAN IP).
     """
     if override_ip and override_ip.strip():
-        return override_ip.strip()
+        first_ip = override_ip.split(",")[0].strip()
+        if first_ip:
+            return first_ip
 
     try:
         # Does not transmit packets; asks the OS routing table which interface reaches LAN/WAN

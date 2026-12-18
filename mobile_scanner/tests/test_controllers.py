@@ -32,6 +32,7 @@ def _build_test_settings(tmp_path: Path) -> Settings:
         ssl_cert_path=tmp_path / "server.crt",
         ssl_key_path=tmp_path / "server.key",
         lan_host_ip="192.168.1.50",
+        lan_hostname="desktop-agencia",
     )
 
 
@@ -74,6 +75,7 @@ def test_fastapi_factory_registers_expected_routes(tmp_path: Path):
     paths = {route.path for route in app.routes}
 
     assert "/api/system/status" in paths
+    assert "/api/system/ca-cert" in paths
     assert "/api/inbound/start" in paths
     assert "/api/inbound/scan" in paths
     assert "/api/inbound/summary" in paths

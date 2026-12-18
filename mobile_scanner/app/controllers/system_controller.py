@@ -41,3 +41,10 @@ class SystemController:
             outbound_url=self._settings.shopee_outbound_url,
             message=message,
         )
+
+    def get_ca_cert_bytes(self):
+        """Returns PEM bytes of the Local Root CA certificate if present on disk."""
+        ca_path = self._settings.ssl_cert_path.parent / "ca.crt"
+        if ca_path.exists():
+            return ca_path.read_bytes()
+        return None

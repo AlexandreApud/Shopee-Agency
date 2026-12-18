@@ -51,6 +51,7 @@ class Settings:
     ssl_cert_path: Path
     ssl_key_path: Path
     lan_host_ip: str
+    lan_hostname: str
 
     @property
     def shopee_login_url(self) -> str:
@@ -101,4 +102,5 @@ def get_settings() -> Settings:
         ssl_cert_path=Path(os.environ.get("SSL_CERT_PATH", str(default_cert_path))),
         ssl_key_path=Path(os.environ.get("SSL_KEY_PATH", str(default_key_path))),
         lan_host_ip=os.environ.get("LAN_HOST_IP", "").strip(),
+        lan_hostname=os.environ.get("LAN_HOSTNAME", "").strip(),
     )

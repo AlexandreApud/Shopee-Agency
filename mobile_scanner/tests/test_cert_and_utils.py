@@ -6,32 +6,50 @@ and printable return label HTML generation.
 import ipaddress
 from pathlib import Path
 from cryptography import x509
+from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from app.utils.label_store import LabelStore, build_thermal_return_label_html
 from app.utils.network_utils import detect_lan_ip
 from scripts.generate_certs import generate_self_signed_cert
 
 
-def test_generate_self_signed_cert_embeds_lan_ip_san(tmp_path: Path):
-    """Generated certificate must include the specified LAN IPv4 inside SubjectAlternativeName."""
+def test_generate_self_signed_cert_embeds_multiple_lan_ips_and_ios_extensions(tmp_path: Path):
+    """
+    Generated leaf certificate must satisfy Apple iOS HT210176 requirements:
+    - BasicConstraints ca=False
+    - ExtendedKeyUsage contains SERVER_AUTH
+    - SubjectAlternativeName covers all comma-separated LAN IPs and <hostname>.local
+    """
     cert_path = tmp_path / "server.crt"
     key_path = tmp_path / "server.key"
 
     out_cert, out_key = generate_self_signed_cert(
         cert_path=cert_path,
         key_path=key_path,
-        lan_ip="192.168.15.42",
-        validity_days=30,
+        lan_ip="192.168.1.210, 192.168.2.210",
+        hostname="apudz-pc",
+        validity_days=365,
     )
 
     assert out_cert.exists()
     assert out_key.exists()
+    assert (tmp_path / "ca.crt").exists()
 
     cert = x509.load_pem_x509_certificate(out_cert.read_bytes())
+
+    bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+    assert bc.ca is False
+
+    eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    assert ExtendedKeyUsageOID.SERVER_AUTH in eku
+
     san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     ip_values = san.get_values_for_type(x509.IPAddress)
-    assert ipaddress.ip_address("192.168.15.42") in ip_values
+    dns_values = san.get_values_for_type(x509.DNSName)
+    assert ipaddress.ip_address("192.168.1.210") in ip_values
+    assert ipaddress.ip_address("192.168.2.210") in ip_values
     assert ipaddress.ip_address("127.0.0.1") in ip_values
+    assert "apudz-pc.local" in dns_values
 
 
 def test_label_store_evicts_oldest_entries():
