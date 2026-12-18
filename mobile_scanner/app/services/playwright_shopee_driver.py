@@ -260,9 +260,9 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             try:
                 locator = page.locator(selector).first
                 locator.wait_for(state="visible", timeout=timeout_ms)
-                locator.click()
-                # Wait briefly to see if a new tab was spawned or current URL navigated
-                page.wait_for_timeout(1200)
+                locator.click(timeout=4000)
+                # Wait briefly to see if a new tab was spawned, dropdown opened, or URL navigated
+                page.wait_for_timeout(1000)
                 if context is not None:
                     after_pages = [pg for pg in context.pages if not pg.is_closed()]
                     new_pages = [pg for pg in after_pages if pg not in before_pages]
@@ -270,7 +270,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                         new_tab = new_pages[-1]
                         new_tab.set_default_timeout(self._settings.playwright_timeout_ms)
                         try:
-                            new_tab.wait_for_load_state("domcontentloaded", timeout=10000)
+                            new_tab.wait_for_load_state("domcontentloaded", timeout=8000)
                             new_tab.wait_for_timeout(1200)
                         except Exception:
                             pass
@@ -433,11 +433,8 @@ class PlaywrightShopeeGateway(IShopeeGateway):
 
         target_url = self._settings.shopee_inbound_url
         if self._settings.shopee_inbound_task_path not in (page.url or ""):
-            page.goto(target_url, wait_until="domcontentloaded")
-            try:
-                page.wait_for_load_state("networkidle", timeout=5000)
-            except Exception:
-                page.wait_for_timeout(2000)
+            page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(2000)
             self._assert_not_redirected_to_login(page)
 
         self._dismiss_blocking_modals(page)
@@ -445,7 +442,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         # Wait explicitly for the React SPA to render "Drop-off Receive" before clicking
         try:
             page.locator("button:has-text('Drop-off Receive'), button:has-text('Receber Postagem')").first.wait_for(
-                state="visible", timeout=5000
+                state="visible", timeout=6000
             )
         except Exception:
             self._dismiss_blocking_modals(page)
@@ -456,34 +453,35 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             "button:has-text('Receber Postagem')",
             "button:has-text('Receber postagem')",
         ]
-        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=2500)
+        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=3000)
         self._inbound_page = next_page
         if clicked:
+            # Check if clicking "Drop-off Receive" revealed a dropdown menu / popover / sub-link
+            menu_items = []
             try:
-                self._inbound_page.wait_for_load_state("networkidle", timeout=6000)
+                menu_items = self._inbound_page.eval_on_selector_all(
+                    "[role='menuitem'], .ssc-dropdown-item, .ssc-menu-item, .ssc-popover a, .ssc-popover li, .ssc-dialog button",
+                    "els => els.filter(e => e.offsetParent !== null).map(e => ({text: (e.innerText || '').trim(), href: e.getAttribute('href') || ''})).filter(x => x.text).slice(0, 15)",
+                )
             except Exception:
-                self._inbound_page.wait_for_timeout(1500)
-            # Log visible controls on the newly opened drop-off receive screen for verification
+                pass
+
             visible_inputs = []
-            visible_buttons = []
             try:
                 visible_inputs = self._inbound_page.eval_on_selector_all(
                     "input, textarea",
                     "els => els.filter(e => e.offsetParent !== null).map(e => ({type: e.type, placeholder: e.placeholder || ''})).slice(0, 12)",
                 )
-                visible_buttons = self._inbound_page.eval_on_selector_all(
-                    "button, [role='button']",
-                    "els => els.filter(e => e.offsetParent !== null).map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 15)",
-                )
             except Exception:
                 pass
+
             record_event(
                 event_type="playwright_inbound_ready",
                 message=f"Clicked Drop-off Receive; active URL: {self._inbound_page.url}",
                 details={
                     "url": self._inbound_page.url,
+                    "menu_items": menu_items,
                     "visible_inputs": visible_inputs,
-                    "visible_buttons": visible_buttons,
                 },
             )
         else:
@@ -648,14 +646,15 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         page = self._collection_receive_page
         target_url = self._settings.shopee_collection_receive_url
         if self._settings.shopee_collection_receive_path not in (page.url or ""):
-            page.goto(target_url, wait_until="domcontentloaded")
-            try:
-                page.wait_for_load_state("networkidle", timeout=5000)
-            except Exception:
-                page.wait_for_timeout(1800)
+            page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(2000)
             self._assert_not_redirected_to_login(page)
 
         self._dismiss_blocking_modals(page)
+        try:
+            page.locator("input[placeholder='Please Scan or Input']").first.wait_for(state="visible", timeout=5000)
+        except Exception:
+            pass
         return True
 
     def submit_collection_receive_scan(self, code: str) -> DriverCollectionReceiveResult:
@@ -759,11 +758,8 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             self._outbound_page.set_default_timeout(self._settings.playwright_timeout_ms)
 
         page = self._outbound_page
-        page.goto(self._settings.shopee_outbound_url, wait_until="domcontentloaded")
-        try:
-            page.wait_for_load_state("networkidle", timeout=5000)
-        except Exception:
-            page.wait_for_timeout(1800)
+        page.goto(self._settings.shopee_outbound_url, wait_until="domcontentloaded", timeout=15000)
+        page.wait_for_timeout(2000)
         self._assert_not_redirected_to_login(page)
         self._dismiss_blocking_modals(page)
 
