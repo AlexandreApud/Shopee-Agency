@@ -4,17 +4,21 @@ Runs on the Windows PC using the real installed Google Chrome binary so Google O
 and 2-step verification (2FA) pass cleanly without anti-bot blocks, then saves
 `session/shopee_storage_state.json` for the Docker container to mount and reuse.
 
-Optional `--inspect` flag navigates to the Inbound and Outbound portal pages and
-records visible buttons/inputs to `session/diagnostics/dom_snapshot.json` for
-fine-tuning live selectors if Shopee changes its frontend markup.
+Supports BOTH automatic login detection AND immediate manual confirmation via ENTER
+in the terminal so it never gets stuck waiting if Shopee uses a different redirect URL.
+
+Optional `--inspect` flag navigates to the 3 operational Shopee SPX screens and
+records visible buttons, inputs, and `/sp-api/` network calls into
+`session/diagnostics/dom_snapshot.json` for exact selector/API calibration.
 """
 
 import argparse
 import json
 import sys
+import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
@@ -36,6 +40,15 @@ def find_host_chrome() -> Optional[str]:
     return None
 
 
+def _is_authenticated_spx_url(url: str) -> bool:
+    """Checks whether the current browser URL indicates an authenticated Shopee SPX session."""
+    lower = (url or "").lower()
+    if "spx.shopee.com.br" not in lower:
+        return False
+    blocked_fragments = ["/login", "accounts.google", "signin", "auth/"]
+    return not any(frag in lower for frag in blocked_fragments)
+
+
 def capture_session(inspect_dom: bool = False) -> None:
     """Opens Chrome for interactive Shopee SPX login and saves Playwright storage_state."""
     from playwright.sync_api import sync_playwright
@@ -49,8 +62,22 @@ def capture_session(inspect_dom: bool = False) -> None:
     print("=" * 72)
     print("  CAPTURA DE SESSAO SHOPEE SPX (GOOGLE OAUTH + 2FA)")
     print("=" * 72)
-    print(f"[+] Abrindo portal: {settings.shopee_login_url}")
-    print("[+] Conclua o login na janela do Chrome. A sessao sera salva automaticamente.")
+    print(f"[+] Abrindo portal: {settings.shopee_inbound_url}")
+    print("[+] Se ja estiver logado ou assim que concluir o login no Chrome,")
+    print("    voce pode APERTAR [ENTER] AQUI NO TERMINAL para salvar na hora!")
+    print("=" * 72, flush=True)
+
+    manual_confirm = threading.Event()
+
+    def _wait_enter() -> None:
+        try:
+            input()
+            manual_confirm.set()
+        except EOFError:
+            pass
+
+    input_thread = threading.Thread(target=_wait_enter, daemon=True)
+    input_thread.start()
 
     with sync_playwright() as p:
         chrome_path = find_host_chrome()
@@ -67,27 +94,53 @@ def capture_session(inspect_dom: bool = False) -> None:
             viewport=None,
         )
         page = context.pages[0] if context.pages else context.new_page()
-        page.goto(settings.shopee_login_url, timeout=60000)
+        # Open inbound URL directly: if already logged in via persistent profile, skips /login automatically
+        try:
+            page.goto(settings.shopee_inbound_url, timeout=60000)
+        except Exception:
+            pass
 
         authenticated = False
-        deadline = time.time() + 300  # 5 minutes window for manual 2FA
+        last_seen_url = ""
+        deadline = time.time() + 300  # 5 minutes window
+
         while time.time() < deadline:
             open_pages = [pg for pg in context.pages if not pg.is_closed()]
             if not open_pages:
                 break
 
+            active_page = open_pages[-1]
+            try:
+                curr_url = active_page.url or ""
+            except Exception:
+                curr_url = ""
+
+            if curr_url and curr_url != last_seen_url:
+                print(f"[i] URL atual no Chrome: {curr_url}", flush=True)
+                last_seen_url = curr_url
+
+            if manual_confirm.is_set():
+                print("[+] Confirmacao manual recebida via ENTER!", flush=True)
+                authenticated = True
+                page = active_page
+                break
+
             for pg in open_pages:
-                url = (pg.url or "").lower()
-                if "sp.spx.shopee.com.br" in url and "/login" not in url and "accounts.google" not in url:
-                    authenticated = True
-                    page = pg
-                    break
+                try:
+                    u = pg.url or ""
+                    if _is_authenticated_spx_url(u):
+                        # Wait briefly so post-login cookies finish flushing
+                        print(f"[+] Sessao autenticada detectada em: {u}", flush=True)
+                        time.sleep(2.5)
+                        authenticated = True
+                        page = pg
+                        break
+                except Exception:
+                    continue
 
             if authenticated:
-                print("[+] Login detectado! Aguardando 3s para sincronizacao de cookies...")
-                time.sleep(3)
                 break
-            time.sleep(1)
+            time.sleep(0.75)
 
         if not authenticated:
             print("[X] Login nao foi concluido dentro do tempo limite.")
@@ -95,7 +148,7 @@ def capture_session(inspect_dom: bool = False) -> None:
             sys.exit(1)
 
         context.storage_state(path=str(output_path))
-        print(f"[OK] Sessao salva com sucesso em: {output_path}")
+        print(f"[OK] Sessao salva com sucesso em: {output_path}", flush=True)
 
         if inspect_dom:
             _capture_dom_snapshot(page, settings)
@@ -104,7 +157,10 @@ def capture_session(inspect_dom: bool = False) -> None:
 
 
 def _capture_dom_snapshot(page, settings) -> None:
-    """Captures visible buttons and inputs on Inbound and Outbound pages for selector verification."""
+    """
+    Captures visible buttons, inputs, and `/sp-api/` endpoints across the 3 operational
+    Shopee SPX screens for exact selector and API calibration.
+    """
     diag_dir = BASE_DIR / "session" / "diagnostics"
     diag_dir.mkdir(parents=True, exist_ok=True)
     snapshot = {}
@@ -114,25 +170,63 @@ def _capture_dom_snapshot(page, settings) -> None:
         ("inbound_collection_receive", settings.shopee_collection_receive_url),
         ("outbound_self_collection", settings.shopee_outbound_url),
     ]
-    for key, url in targets:
-        print(f"[+] Inspecionando DOM de {key}: {url}")
-        page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(3000)
-        page.screenshot(path=str(diag_dir / f"inspect_{key}.png"))
 
-        buttons = page.eval_on_selector_all(
-            "button",
-            "els => els.map(e => ({text: (e.innerText || '').trim(), cls: e.className}))",
-        )
-        inputs = page.eval_on_selector_all(
-            "input",
-            "els => els.map(e => ({type: e.type, placeholder: e.placeholder || '', name: e.name || ''}))",
-        )
-        snapshot[key] = {"url": page.url, "buttons": buttons[:40], "inputs": inputs[:30]}
+    for key, url in targets:
+        print(f"[+] Inspecionando {key}: {url}", flush=True)
+        captured_apis: List[dict] = []
+
+        def _on_response(resp) -> None:
+            try:
+                r_url = resp.url
+                if "/sp-api/" in r_url or "/api/" in r_url:
+                    captured_apis.append(
+                        {
+                            "method": resp.request.method,
+                            "status": resp.status,
+                            "url": r_url.split("?")[0],
+                        }
+                    )
+            except Exception:
+                pass
+
+        page.on("response", _on_response)
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(4000)
+        finally:
+            page.remove_listener("response", _on_response)
+
+        try:
+            page.screenshot(path=str(diag_dir / f"inspect_{key}.png"))
+        except Exception:
+            pass
+
+        try:
+            buttons = page.eval_on_selector_all(
+                "button, [role='button']",
+                "els => els.map(e => ({text: (e.innerText || '').trim(), cls: (e.className || '').toString().slice(0, 80)})).filter(x => x.text)",
+            )
+        except Exception:
+            buttons = []
+
+        try:
+            inputs = page.eval_on_selector_all(
+                "input, textarea",
+                "els => els.map(e => ({type: e.type || '', placeholder: e.placeholder || '', name: e.name || '', id: e.id || ''}))",
+            )
+        except Exception:
+            inputs = []
+
+        snapshot[key] = {
+            "final_url": page.url,
+            "buttons": buttons[:50],
+            "inputs": inputs[:30],
+            "api_calls": captured_apis[:30],
+        }
 
     out_json = diag_dir / "dom_snapshot.json"
     out_json.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"[OK] Snapshot de seletores salvo em: {out_json}")
+    print(f"[OK] Snapshot salvo com sucesso em: {out_json}", flush=True)
 
 
 if __name__ == "__main__":
@@ -140,7 +234,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--inspect",
         action="store_true",
-        help="Also inspect receive-task and self-collection-outbound DOM elements for selector calibration.",
+        help="Also inspect the 3 Shopee SPX operational pages for selector & API calibration.",
     )
     args = parser.parse_args()
     capture_session(inspect_dom=args.inspect)
