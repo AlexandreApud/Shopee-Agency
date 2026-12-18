@@ -1,0 +1,150 @@
+"""
+Business logic service for Inbound parcel receiving (Drop-off & Buyer Returns).
+Framework-agnostic: manages scan normalization, rapid camera debounce protection,
+return label persistence, and live session telemetry via injected IShopeeGateway.
+"""
+
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from app.interfaces.shopee_driver import IShopeeGateway
+from app.models.schemas import (
+    InboundScanRequest,
+    InboundScanResponse,
+    InboundSessionSummary,
+    PackageKind,
+    ReturnLabelData,
+)
+from app.utils.label_store import LabelStore, StoredLabel
+
+
+class InboundService:
+    """
+    Coordinates inbound drop-off and return scans between the mobile client and Shopee SPX.
+    """
+
+    def __init__(
+        self,
+        gateway: IShopeeGateway,
+        label_store: LabelStore,
+        debounce_seconds: float = 2.5,
+    ) -> None:
+        self._gateway = gateway
+        self._label_store = label_store
+        self._debounce_seconds = max(0.0, debounce_seconds)
+        self._lock = threading.Lock()
+        self._task_active = False
+        self._recent_scans: Dict[str, float] = {}
+        self._history: List[InboundScanResponse] = []
+
+    def start_receiving_session(self) -> InboundSessionSummary:
+        """Ensures the Shopee SPX 'Receber Postagem' flow is open and returns session state."""
+        ready = self._gateway.ensure_inbound_task_ready()
+        with self._lock:
+            self._task_active = ready
+            return self._build_summary_locked()
+
+    def process_scan(self, request: InboundScanRequest) -> InboundScanResponse:
+        """
+        Processes a scanned drop-off QR code or return barcode.
+        Suppresses accidental rapid duplicate frames from high-FPS iPhone cameras
+        within the configured debounce window.
+        """
+        normalized_code = request.code.strip().upper()
+        now_monotonic = time.monotonic()
+        now_utc = datetime.now(timezone.utc)
+
+        with self._lock:
+            last_seen = self._recent_scans.get(normalized_code)
+            if last_seen is not None and (now_monotonic - last_seen) < self._debounce_seconds:
+                return InboundScanResponse(
+                    success=True,
+                    code=normalized_code,
+                    package_kind=PackageKind.UNKNOWN,
+                    requires_print=False,
+                    duplicate_suppressed=True,
+                    message=f"Leitura repetida de {normalized_code} ignorada (debounce).",
+                    scanned_at=now_utc,
+                    session_total_count=len(self._history),
+                    session_return_count=self._count_returns_locked(),
+                )
+            self._recent_scans[normalized_code] = now_monotonic
+
+        # Submit to underlying Shopee gateway (outside lock to avoid blocking status reads)
+        driver_result = self._gateway.submit_inbound_scan(normalized_code, request.scan_format)
+
+        label_payload: Optional[ReturnLabelData] = None
+        if driver_result.success and driver_result.requires_print and driver_result.label_bytes:
+            stored = self._label_store.save(
+                tracking_code=driver_result.tracking_code,
+                content=driver_result.label_bytes,
+                content_type=driver_result.label_content_type,
+            )
+            label_payload = ReturnLabelData(
+                tracking_code=stored.tracking_code,
+                label_id=stored.label_id,
+                label_url=f"/api/inbound/labels/{stored.label_id}",
+                content_type=stored.content_type,
+                raw_reference=request.code,
+            )
+
+        with self._lock:
+            self._task_active = True
+            total_count = len(self._history) + (1 if driver_result.success else 0)
+            return_count = self._count_returns_locked() + (
+                1 if (driver_result.success and driver_result.package_kind == PackageKind.RETURN) else 0
+            )
+            response = InboundScanResponse(
+                success=driver_result.success,
+                code=driver_result.tracking_code,
+                package_kind=driver_result.package_kind,
+                requires_print=driver_result.requires_print,
+                label=label_payload,
+                duplicate_suppressed=False,
+                message=driver_result.message,
+                scanned_at=now_utc,
+                session_total_count=total_count,
+                session_return_count=return_count,
+            )
+            if driver_result.success:
+                self._history.insert(0, response)
+                # Cap in-memory display history to latest 300 scans
+                if len(self._history) > 300:
+                    self._history = self._history[:300]
+            else:
+                # Clear debounce lock on failed scan so operator can immediately retry
+                self._recent_scans.pop(normalized_code, None)
+
+            return response
+
+    def get_session_summary(self) -> InboundSessionSummary:
+        """Returns current counts and recent scanned items for the receiving session."""
+        with self._lock:
+            return self._build_summary_locked()
+
+    def clear_session_history(self) -> InboundSessionSummary:
+        """Resets local session counters and debounce cache for a fresh receiving batch."""
+        with self._lock:
+            self._history.clear()
+            self._recent_scans.clear()
+            return self._build_summary_locked()
+
+    def get_return_label(self, label_id: str) -> Optional[StoredLabel]:
+        """Retrieves a printable return label from the in-memory label store."""
+        return self._label_store.get(label_id)
+
+    def _count_returns_locked(self) -> int:
+        return sum(1 for item in self._history if item.package_kind == PackageKind.RETURN)
+
+    def _build_summary_locked(self) -> InboundSessionSummary:
+        return_count = self._count_returns_locked()
+        total = len(self._history)
+        return InboundSessionSummary(
+            task_active=self._task_active,
+            total_scanned=total,
+            dropoff_count=total - return_count,
+            return_count=return_count,
+            recent_items=self._history[:30],
+        )

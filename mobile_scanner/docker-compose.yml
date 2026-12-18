@@ -1,0 +1,15 @@
+services:
+  spx-mobile-scanner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: spx-mobile-scanner
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${APP_PORT:-8443}:${APP_PORT:-8443}"
+    volumes:
+      - ./session:/app/session
+      - ./certs:/app/certs
+    shm_size: "1gb"

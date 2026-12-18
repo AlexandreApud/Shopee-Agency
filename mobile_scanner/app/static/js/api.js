@@ -1,0 +1,67 @@
+/**
+ * Centralized HTTP API client for communicating with the FastAPI LAN backend.
+ * Uses relative URLs so it works seamlessly regardless of the host LAN IP or port.
+ */
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = data.detail || data.message || `Erro HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  return data;
+}
+
+export const api = {
+  getSystemStatus() {
+    return requestJson("/api/system/status");
+  },
+
+  startInboundSession() {
+    return requestJson("/api/inbound/start", { method: "POST" });
+  },
+
+  getInboundSummary() {
+    return requestJson("/api/inbound/summary");
+  },
+
+  resetInboundSession() {
+    return requestJson("/api/inbound/reset", { method: "POST" });
+  },
+
+  submitInboundScan(code, scanFormat) {
+    return requestJson("/api/inbound/scan", {
+      method: "POST",
+      body: JSON.stringify({ code, scan_format: scanFormat }),
+    });
+  },
+
+  lookupOutboundPickupCode(pickupCode) {
+    return requestJson("/api/outbound/lookup", {
+      method: "POST",
+      body: JSON.stringify({ pickup_code: pickupCode }),
+    });
+  },
+
+  scanOutboundPackage(taskId, trackingCode) {
+    return requestJson("/api/outbound/scan", {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId, tracking_code: trackingCode }),
+    });
+  },
+
+  completeOutboundTask(taskId) {
+    return requestJson("/api/outbound/complete", {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId }),
+    });
+  },
+};

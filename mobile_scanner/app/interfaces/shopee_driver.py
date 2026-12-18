@@ -1,0 +1,104 @@
+"""
+Abstract contract for communicating with the Shopee SPX portal.
+Decouples business services from Playwright or Mock implementations, enabling
+fast unit testing and seamless switching between simulation and live execution.
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+from app.models.schemas import PackageKind, ScanFormat
+
+
+@dataclass
+class DriverInboundResult:
+    """Low-level result returned by the Shopee gateway after scanning an inbound item."""
+
+    success: bool
+    tracking_code: str
+    package_kind: PackageKind
+    requires_print: bool = False
+    label_bytes: Optional[bytes] = None
+    label_content_type: str = "text/html"
+    message: str = ""
+
+
+@dataclass
+class DriverOutboundPackage:
+    """Low-level parcel descriptor within a buyer pickup task."""
+
+    tracking_code: str
+    shelf_location: Optional[str] = None
+    scanned: bool = False
+
+
+@dataclass
+class DriverOutboundTask:
+    """Low-level self-collection task returned after looking up a buyer pickup code."""
+
+    success: bool
+    task_id: str
+    pickup_code: str
+    recipient_name: str
+    recipient_phone_masked: Optional[str] = None
+    packages: List[DriverOutboundPackage] = field(default_factory=list)
+    message: str = ""
+
+
+@dataclass
+class DriverOutboundScanResult:
+    """Low-level result returned after scanning a parcel QR code inside an outbound task."""
+
+    success: bool
+    tracking_code: str
+    message: str = ""
+
+
+@dataclass
+class DriverOutboundCompleteResult:
+    """Low-level result returned after clicking Complete on a self-collection task."""
+
+    success: bool
+    completed_count: int = 0
+    message: str = ""
+
+
+class IShopeeGateway(ABC):
+    """
+    Gateway interface encapsulating all interactions with Shopee SPX web portal:
+    1. Inbound receiving task (Drop-off & Return)
+    2. Outbound self-collection task (Lookup -> Scan -> Complete)
+    """
+
+    @abstractmethod
+    def get_driver_name(self) -> str:
+        """Returns the identifier of the active gateway implementation ('mock' or 'playwright')."""
+
+    @abstractmethod
+    def is_authenticated(self) -> bool:
+        """Checks whether a valid Shopee SPX session is available."""
+
+    @abstractmethod
+    def ensure_inbound_task_ready(self) -> bool:
+        """Opens/activates the 'Receber Postagem' screen on inbound-management/receive-task."""
+
+    @abstractmethod
+    def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
+        """Submits a scanned drop-off QR code or return barcode to the inbound receiving input."""
+
+    @abstractmethod
+    def create_outbound_task(self, pickup_code: str) -> DriverOutboundTask:
+        """Creates an outbound self-collection task for the provided buyer pickup code."""
+
+    @abstractmethod
+    def scan_outbound_package(self, task_id: str, tracking_code: str) -> DriverOutboundScanResult:
+        """Scans a parcel QR code into the active self-collection outbound task."""
+
+    @abstractmethod
+    def complete_outbound_task(self, task_id: str) -> DriverOutboundCompleteResult:
+        """Confirms and finishes the active self-collection outbound task."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Releases browser resources or background connections cleanly on shutdown."""

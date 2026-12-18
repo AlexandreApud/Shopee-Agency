@@ -43,3 +43,8 @@ Desktop.ini
 
 # Output reports
 output/
+
+# Mobile Scanner secrets, LAN TLS certificates & Shopee session cookies
+mobile_scanner/.env
+mobile_scanner/certs/
+mobile_scanner/session/

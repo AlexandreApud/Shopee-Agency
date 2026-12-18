@@ -1,0 +1,29 @@
+"""
+Service layer exports and Shopee gateway factory.
+"""
+
+from app.config.settings import Settings
+from app.interfaces.shopee_driver import IShopeeGateway
+from .inbound_service import InboundService
+from .outbound_service import OutboundService
+from .mock_shopee_driver import MockShopeeGateway
+from .playwright_shopee_driver import PlaywrightShopeeGateway
+
+
+def create_shopee_gateway(settings: Settings) -> IShopeeGateway:
+    """
+    Factory that instantiates the configured IShopeeGateway implementation
+    based on SHOPEE_DRIVER_MODE ('mock' or 'playwright').
+    """
+    if settings.shopee_driver_mode == "playwright":
+        return PlaywrightShopeeGateway(settings=settings)
+    return MockShopeeGateway()
+
+
+__all__ = [
+    "InboundService",
+    "OutboundService",
+    "MockShopeeGateway",
+    "PlaywrightShopeeGateway",
+    "create_shopee_gateway",
+]

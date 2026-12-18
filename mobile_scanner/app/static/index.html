@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SPX Scanner" />
+  <title>SPX Scanner LAN - Recebimento &amp; Retirada</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <!-- High-speed QR & 1D Barcode decoder compatible with iOS Safari WebRTC -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+</head>
+<body>
+  <!-- Top Status Bar -->
+  <header class="app-header">
+    <div class="header-left">
+      <span class="brand-badge">SPX</span>
+      <div>
+        <h1 class="brand-title">Scanner Rápido</h1>
+        <span id="status-subtitle" class="brand-subtitle">Conectando ao servidor LAN...</span>
+      </div>
+    </div>
+    <span id="driver-pill" class="pill pill-neutral">...</span>
+  </header>
+
+  <!-- Main Content -->
+  <main class="app-main">
+    <!-- Mode Selector (Home) -->
+    <section id="view-home" class="view active">
+      <div id="https-warning" class="alert alert-warning hidden">
+        <strong>Atenção no Safari:</strong> O iPhone exige <strong>HTTPS</strong> para liberar a câmera via IP da rede local.
+      </div>
+
+      <div class="mode-grid">
+        <button id="btn-open-inbound" class="mode-card mode-inbound" type="button">
+          <div class="mode-icon">📦</div>
+          <div class="mode-info">
+            <h2>Receber Postagem / Devolução</h2>
+            <p>Escaneia QR Code (postagem contínua) e Código de Barras (devolução com pop-up de etiqueta).</p>
+          </div>
+        </button>
+
+        <button id="btn-open-outbound" class="mode-card mode-outbound" type="button">
+          <div class="mode-icon">🤝</div>
+          <div class="mode-info">
+            <h2>Retirada de Comprador</h2>
+            <p>Cria tarefa de expedição pelo código do cliente, confere o QR Code do pacote e conclui a saída.</p>
+          </div>
+        </button>
+      </div>
+
+      <div class="card info-card">
+        <h3>Status da Ponte Shopee SPX</h3>
+        <div class="kv-row">
+          <span>Modo Ativo:</span>
+          <strong id="info-driver-mode">-</strong>
+        </div>
+        <div class="kv-row">
+          <span>Sessão Shopee:</span>
+          <strong id="info-auth-state">-</strong>
+        </div>
+        <div class="kv-row">
+          <span>Endereço LAN:</span>
+          <strong id="info-access-url">-</strong>
+        </div>
+        <p id="info-status-message" class="muted-note"></p>
+      </div>
+    </section>
+
+    <!-- INBOUND VIEW (Postagem & Devolução) -->
+    <section id="view-inbound" class="view">
+      <div class="view-toolbar">
+        <button id="btn-inbound-back" class="btn-back" type="button">← Voltar</button>
+        <div class="toolbar-title">Receber Postagem / Devolução</div>
+        <button id="btn-inbound-reset" class="btn-ghost" type="button">Limpar</button>
+      </div>
+
+      <!-- Counters -->
+      <div class="stats-strip">
+        <div class="stat-box">
+          <span class="stat-label">Total</span>
+          <strong id="inbound-total-count" class="stat-val">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Postagens</span>
+          <strong id="inbound-dropoff-count" class="stat-val text-green">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Devoluções</span>
+          <strong id="inbound-return-count" class="stat-val text-orange">0</strong>
+        </div>
+      </div>
+
+      <!-- Camera Viewport -->
+      <div class="scanner-card">
+        <div id="inbound-reader" class="camera-viewport"></div>
+        <div class="camera-controls">
+          <button id="btn-inbound-camera-toggle" class="btn btn-primary" type="button">Ativar Câmera</button>
+          <button id="btn-inbound-torch" class="btn btn-secondary hidden" type="button">🔦 Flash</button>
+        </div>
+      </div>
+
+      <!-- Last Scan Feedback Toast -->
+      <div id="inbound-feedback" class="scan-feedback hidden"></div>
+
+      <!-- Manual Code Fallback -->
+      <form id="inbound-manual-form" class="manual-row" autocomplete="off">
+        <input
+          id="inbound-manual-input"
+          type="text"
+          class="text-input"
+          placeholder="Digitar código manual (QR ou Devolução)..."
+          autocapitalize="characters"
+        />
+        <button type="submit" class="btn btn-dark">Enviar</button>
+      </form>
+
+      <!-- Recent Scans List -->
+      <div class="card history-card">
+        <h3>Últimos Pacotes Bipados</h3>
+        <ul id="inbound-history-list" class="scan-list">
+          <li class="empty-item">Nenhum pacote bipado nesta sessão.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- OUTBOUND VIEW (Retirada Self-Collection) -->
+    <section id="view-outbound" class="view">
+      <div class="view-toolbar">
+        <button id="btn-outbound-back" class="btn-back" type="button">← Voltar</button>
+        <div class="toolbar-title">Retirada de Comprador</div>
+        <button id="btn-outbound-new" class="btn-ghost" type="button">Nova</button>
+      </div>
+
+      <!-- Step 1: Lookup Pickup Code -->
+      <div id="outbound-step-lookup" class="card">
+        <h3>1. Criar Tarefa de Expedição</h3>
+        <p class="muted-note">Informe o código de retirada apresentado pelo comprador para identificar o pedido.</p>
+        <form id="outbound-lookup-form" class="stack-form" autocomplete="off">
+          <input
+            id="outbound-pickup-input"
+            type="text"
+            class="text-input input-lg"
+            placeholder="Código de retirada (ex: 123456)"
+            autocapitalize="characters"
+            required
+          />
+          <button id="btn-outbound-lookup" type="submit" class="btn btn-primary btn-lg">
+            Criar Tarefa de Expedição
+          </button>
+        </form>
+        <div id="outbound-lookup-error" class="scan-feedback feedback-error hidden"></div>
+      </div>
+
+      <!-- Step 2: Scan Parcel QR Code & Complete -->
+      <div id="outbound-step-scan" class="hidden">
+        <div class="card recipient-card">
+          <div class="recipient-header">
+            <div>
+              <span class="label-xs">COMPRADOR</span>
+              <h3 id="outbound-recipient-name">-</h3>
+              <span id="outbound-task-meta" class="muted-note">-</span>
+            </div>
+            <span id="outbound-progress-pill" class="pill pill-amber">0 / 0</span>
+          </div>
+          <ul id="outbound-packages-list" class="package-checklist"></ul>
+        </div>
+
+        <div class="scanner-card">
+          <div id="outbound-reader" class="camera-viewport"></div>
+          <div class="camera-controls">
+            <button id="btn-outbound-camera-toggle" class="btn btn-primary" type="button">Ativar Câmera QR</button>
+          </div>
+        </div>
+
+        <div id="outbound-feedback" class="scan-feedback hidden"></div>
+
+        <form id="outbound-manual-form" class="manual-row" autocomplete="off">
+          <input
+            id="outbound-manual-input"
+            type="text"
+            class="text-input"
+            placeholder="Digitar QR Code do pacote..."
+            autocapitalize="characters"
+          />
+          <button type="submit" class="btn btn-dark">Conferir</button>
+        </form>
+
+        <div class="complete-bar">
+          <button id="btn-outbound-complete" class="btn btn-success btn-lg" type="button" disabled>
+            ✅ Concluir Retirada
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Return Label Print Modal Popup -->
+  <div id="print-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="print-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <span class="pill pill-orange">DEVOLUÇÃO DETECTADA</span>
+          <h3 id="print-modal-title">Imprimir Etiqueta de Devolução</h3>
+        </div>
+        <button id="btn-modal-close-x" class="btn-icon-close" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <p id="print-modal-tracking" class="modal-tracking-code">-</p>
+      <div class="modal-preview-wrap">
+        <iframe id="print-label-frame" title="Pré-visualização da Etiqueta de Devolução"></iframe>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-modal-print" class="btn btn-primary btn-lg" type="button">🖨️ Imprimir Etiqueta</button>
+        <button id="btn-modal-open-tab" class="btn btn-secondary" type="button">Abrir Etiqueta</button>
+        <button id="btn-modal-continue" class="btn btn-dark" type="button">Continuar Escaneando</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Application Modules -->
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
