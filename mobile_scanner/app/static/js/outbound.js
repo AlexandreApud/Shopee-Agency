@@ -5,9 +5,9 @@
  * Step 3: Click 'Concluir Retirada' to confirm handover in Shopee SPX.
  */
 
-import { api } from "./api.js?v=3";
-import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=3";
-import { CameraScanner } from "./scanner.js?v=3";
+import { api } from "./api.js?v=4";
+import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=4";
+import { CameraScanner } from "./scanner.js?v=4";
 
 export class OutboundControllerUI {
   constructor() {

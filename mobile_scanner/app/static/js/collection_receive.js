@@ -4,9 +4,9 @@
  * continuous QR scanning of incoming buyer-pickup packages arriving at the agency.
  */
 
-import { api } from "./api.js?v=3";
-import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=3";
-import { CameraScanner } from "./scanner.js?v=3";
+import { api } from "./api.js?v=4";
+import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=4";
+import { CameraScanner } from "./scanner.js?v=4";
 
 export class CollectionReceiveControllerUI {
   constructor() {
@@ -57,13 +57,16 @@ export class CollectionReceiveControllerUI {
   }
 
   async enterView() {
+    this.showFeedback("⏳ Preparando câmera e check-in de retiradas na Shopee...", "return");
+    const cameraPromise = this.startCamera();
     try {
       const summary = await api.startCollectionReceiveSession();
       this.renderSummary(summary);
+      this.showFeedback("✅ Tela de recebimento de retiradas pronta! Pode bipar.", "success");
     } catch (err) {
       this.showFeedback(err.message, "error");
     }
-    await this.startCamera();
+    await cameraPromise;
   }
 
   async leaveView() {

@@ -393,8 +393,19 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         target_url = self._settings.shopee_inbound_url
         if self._settings.shopee_inbound_task_path not in (page.url or ""):
             page.goto(target_url, wait_until="domcontentloaded")
-            page.wait_for_timeout(1800)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                page.wait_for_timeout(3000)
             self._assert_not_redirected_to_login(page)
+
+        # Wait explicitly for the React SPA to render "Drop-off Receive" before clicking
+        try:
+            page.locator("button:has-text('Drop-off Receive'), button:has-text('Receber Postagem')").first.wait_for(
+                state="visible", timeout=10000
+            )
+        except Exception:
+            pass
 
         # Calibrated exact button from dom_snapshot.json: "Drop-off Receive"
         receive_btn_selectors = [
@@ -402,14 +413,38 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             "button:has-text('Receber Postagem')",
             "button:has-text('Receber postagem')",
         ]
-        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=3000)
+        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=4000)
         self._inbound_page = next_page
         if clicked:
+            try:
+                self._inbound_page.wait_for_load_state("networkidle", timeout=6000)
+            except Exception:
+                self._inbound_page.wait_for_timeout(1500)
+            # Log visible controls on the newly opened drop-off receive screen for verification
+            visible_inputs = []
+            visible_buttons = []
+            try:
+                visible_inputs = self._inbound_page.eval_on_selector_all(
+                    "input, textarea",
+                    "els => els.filter(e => e.offsetParent !== null).map(e => ({type: e.type, placeholder: e.placeholder || ''})).slice(0, 12)",
+                )
+                visible_buttons = self._inbound_page.eval_on_selector_all(
+                    "button, [role='button']",
+                    "els => els.filter(e => e.offsetParent !== null).map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 15)",
+                )
+            except Exception:
+                pass
             record_event(
                 event_type="playwright_inbound_ready",
-                message=f"Clicked Drop-off Receive; active page URL: {self._inbound_page.url}",
-                details={"url": self._inbound_page.url},
+                message=f"Clicked Drop-off Receive; active URL: {self._inbound_page.url}",
+                details={
+                    "url": self._inbound_page.url,
+                    "visible_inputs": visible_inputs,
+                    "visible_buttons": visible_buttons,
+                },
             )
+        else:
+            self._save_diagnostic_screenshot(self._inbound_page, "dropoff_receive_btn_not_clicked")
         return True
 
     def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:

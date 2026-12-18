@@ -4,9 +4,9 @@
  * - Return barcodes trigger the printable thermal label modal popup.
  */
 
-import { api } from "./api.js?v=3";
-import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=3";
-import { CameraScanner } from "./scanner.js?v=3";
+import { api } from "./api.js?v=4";
+import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=4";
+import { CameraScanner } from "./scanner.js?v=4";
 
 export class InboundControllerUI {
   constructor() {
@@ -112,13 +112,17 @@ export class InboundControllerUI {
   }
 
   async enterView() {
+    this.showFeedback("⏳ Preparando câmera e tela Drop-off Receive na Shopee...", "return");
+    // Open rear camera immediately while the backend warms up Shopee SPX in parallel
+    const cameraPromise = this.startCamera();
     try {
       const summary = await api.startInboundSession();
       this.renderSummary(summary);
+      this.showFeedback("✅ Shopee SPX pronta! Pode bipar os pacotes.", "success");
     } catch (err) {
       this.showFeedback(err.message, "error");
     }
-    await this.startCamera();
+    await cameraPromise;
   }
 
   async leaveView() {

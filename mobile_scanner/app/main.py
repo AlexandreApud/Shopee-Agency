@@ -6,6 +6,7 @@ and serves the iPhone Safari-optimized web client from static assets.
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+import threading
 from typing import Optional
 
 from fastapi import FastAPI
@@ -85,6 +86,19 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # Pre-warm Playwright browser in background on container startup so the first iPhone tap is instant
+        if resolved_gateway.get_driver_name() == "playwright" and resolved_gateway.is_authenticated():
+            def _warm_up() -> None:
+                try:
+                    resolved_gateway.ensure_inbound_task_ready()
+                except Exception as exc:
+                    record_event(
+                        event_type="playwright_warmup_error",
+                        message=f"Background Playwright warmup failed: {exc}",
+                        level="WARNING",
+                    )
+
+            threading.Thread(target=_warm_up, name="spx-warmup", daemon=True).start()
         yield
         resolved_gateway.close()
 
