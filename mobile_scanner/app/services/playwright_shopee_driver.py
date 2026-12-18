@@ -152,17 +152,50 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             raise
 
     def _save_diagnostic_screenshot(self, page: Any, tag: str) -> Optional[Path]:
-        """Captures a diagnostic screenshot when selectors or flows diverge from expectations."""
+        """
+        Captures a diagnostic screenshot AND dumps open tab URLs, visible buttons, and inputs
+        to the Docker logs so any selector/tab discrepancy is diagnosed immediately.
+        """
         try:
             diag_dir = self._settings.shopee_diagnostics_dir
             diag_dir.mkdir(parents=True, exist_ok=True)
             out_path = diag_dir / f"{tag}_{int(time.time())}.png"
             page.screenshot(path=str(out_path), full_page=False)
+
+            all_tab_urls = []
+            if self._context is not None:
+                for pg in self._context.pages:
+                    try:
+                        if not pg.is_closed():
+                            all_tab_urls.append(pg.url)
+                    except Exception:
+                        pass
+
+            visible_inputs = []
+            visible_buttons = []
+            try:
+                visible_inputs = page.eval_on_selector_all(
+                    "input, textarea",
+                    "els => els.filter(e => e.offsetParent !== null).map(e => ({type: e.type, placeholder: e.placeholder || '', id: e.id || ''})).slice(0, 15)",
+                )
+                visible_buttons = page.eval_on_selector_all(
+                    "button, [role='button']",
+                    "els => els.filter(e => e.offsetParent !== null).map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 20)",
+                )
+            except Exception:
+                pass
+
             record_event(
                 event_type="playwright_diagnostic",
                 message=f"Saved diagnostic screenshot: {out_path.name}",
                 level="WARNING",
-                details={"url": page.url, "tag": tag},
+                details={
+                    "url": page.url,
+                    "all_open_tabs": all_tab_urls,
+                    "visible_buttons": visible_buttons,
+                    "visible_inputs": visible_inputs,
+                    "tag": tag,
+                },
             )
             return out_path
         except Exception as exc:
@@ -206,28 +239,61 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             return True
         return False
 
-    def _find_action_input(self, page: Any, selectors: List[str], timeout_ms: int = 4000) -> Optional[Any]:
+    def _click_and_follow_new_tab(self, page: Any, selectors: List[str], timeout_ms: int = 3500) -> tuple[Any, bool]:
+        """
+        Clicks the first visible button matching `selectors` and automatically switches
+        to any newly opened browser tab (Shopee SPX often opens scan workspaces in a new tab).
+        Returns (active_page, was_clicked).
+        """
+        context = self._context
+        before_pages = list(context.pages) if context is not None else [page]
+
+        for selector in selectors:
+            try:
+                locator = page.locator(selector).first
+                locator.wait_for(state="visible", timeout=timeout_ms)
+                locator.click()
+                # Wait briefly to see if a new tab was spawned or current URL navigated
+                page.wait_for_timeout(1200)
+                if context is not None:
+                    after_pages = [pg for pg in context.pages if not pg.is_closed()]
+                    new_pages = [pg for pg in after_pages if pg not in before_pages]
+                    if new_pages:
+                        new_tab = new_pages[-1]
+                        new_tab.set_default_timeout(self._settings.playwright_timeout_ms)
+                        try:
+                            new_tab.wait_for_load_state("domcontentloaded", timeout=10000)
+                            new_tab.wait_for_timeout(1200)
+                        except Exception:
+                            pass
+                        record_event(
+                            event_type="playwright_tab_switch",
+                            message=f"Switched to newly opened Shopee SPX tab: {new_tab.url}",
+                            details={"selector": selector, "new_url": new_tab.url},
+                        )
+                        return new_tab, True
+                return page, True
+            except Exception:
+                continue
+        return page, False
+
+    def _find_action_input(self, page: Any, selectors: List[str], timeout_ms: int = 2500) -> Optional[Any]:
         """
         Locates the first visible operational scan/code input matching selectors,
         skipping the top agency selector and date-range inputs.
+        Uses fast non-blocking checks first so scanning remains sub-second.
         """
+        # Fast pass: check already-rendered visible inputs with zero wait
         for selector in selectors:
             try:
                 group = page.locator(selector)
                 count = group.count()
-                if count == 0:
-                    try:
-                        group.first.wait_for(state="visible", timeout=min(timeout_ms, 1200))
-                        count = group.count()
-                    except Exception:
-                        continue
-
                 for idx in range(min(count, 10)):
                     candidate = group.nth(idx)
                     try:
-                        if not candidate.is_visible(timeout=200):
+                        if not candidate.is_visible(timeout=50):
                             continue
-                        if candidate.is_disabled(timeout=200):
+                        if candidate.is_disabled(timeout=50):
                             continue
                         placeholder = candidate.get_attribute("placeholder") or ""
                         if self._is_ignored_header_or_date_input(placeholder):
@@ -237,6 +303,14 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                         continue
             except Exception:
                 continue
+
+        # Short wait pass only on the primary selector if the page is still animating
+        if selectors:
+            try:
+                page.locator(selectors[0]).first.wait_for(state="visible", timeout=timeout_ms)
+                return self._find_action_input(page, selectors, timeout_ms=0) if timeout_ms > 0 else None
+            except Exception:
+                pass
         return None
 
     @staticmethod
@@ -289,6 +363,17 @@ class PlaywrightShopeeGateway(IShopeeGateway):
     # -------------------------------------------------------------------------
     # 1. INBOUND WORKFLOW (Drop-off & Return at /inbound-management/receive-task)
     # -------------------------------------------------------------------------
+    _INBOUND_SCAN_INPUT_SELECTORS = [
+        "input[placeholder='Please Scan or Input']",
+        "input[placeholder*='Scan' i]",
+        "input[placeholder*='Tracking' i]",
+        "input[placeholder*='AWB' i]",
+        "input[placeholder*='rastreio' i]",
+        "input[placeholder*='código' i]",
+        ".ssc-dialog input[type='text']",
+        ".ssc-modal input[type='text']",
+    ]
+
     def ensure_inbound_task_ready(self) -> bool:
         return self._run_on_worker(self._ensure_inbound_task_ready_sync)
 
@@ -299,8 +384,13 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             self._inbound_page.set_default_timeout(self._settings.playwright_timeout_ms)
 
         page = self._inbound_page
-        target_url = self._settings.shopee_inbound_url
+        # Fast path: if we are already on the Drop-off Receive workspace with a scan input ready, reuse immediately!
+        if "spx.shopee.com.br" in (page.url or "").lower():
+            existing_input = self._find_action_input(page, self._INBOUND_SCAN_INPUT_SELECTORS, timeout_ms=0)
+            if existing_input is not None:
+                return True
 
+        target_url = self._settings.shopee_inbound_url
         if self._settings.shopee_inbound_task_path not in (page.url or ""):
             page.goto(target_url, wait_until="domcontentloaded")
             page.wait_for_timeout(1800)
@@ -311,12 +401,15 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             "button:has-text('Drop-off Receive')",
             "button:has-text('Receber Postagem')",
             "button:has-text('Receber postagem')",
-            "span:has-text('Drop-off Receive')",
-            "span:has-text('Receber Postagem')",
         ]
-        clicked = self._click_first_visible(page, receive_btn_selectors, timeout_ms=2500)
+        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=3000)
+        self._inbound_page = next_page
         if clicked:
-            page.wait_for_timeout(1000)
+            record_event(
+                event_type="playwright_inbound_ready",
+                message=f"Clicked Drop-off Receive; active page URL: {self._inbound_page.url}",
+                details={"url": self._inbound_page.url},
+            )
         return True
 
     def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
@@ -328,18 +421,11 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         page = self._inbound_page
         self._assert_not_redirected_to_login(page)
 
-        input_selectors = [
-            "input[placeholder='Please Scan or Input']",
-            "input[placeholder*='Scan' i]",
-            "input[placeholder*='Tracking' i]",
-            "input[placeholder*='AWB' i]",
-            "input[placeholder*='rastreio' i]",
-            "input[placeholder*='código' i]",
-            ".ssc-dialog input[type='text']",
-            ".ssc-modal input[type='text']",
-            "input[placeholder='Please Input']",
-        ]
-        scan_input = self._find_action_input(page, input_selectors, timeout_ms=5000)
+        scan_input = self._find_action_input(
+            page,
+            self._INBOUND_SCAN_INPUT_SELECTORS + ["input[placeholder='Please Input']"],
+            timeout_ms=2500,
+        )
         if scan_input is None:
             diag = self._save_diagnostic_screenshot(page, "inbound_input_not_found")
             return DriverInboundResult(
@@ -600,11 +686,10 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             "button:has-text('Create Outbound Task')",
             "button:has-text('Criar tarefa de expedição')",
             "button:has-text('Criar Tarefa de Expedição')",
-            "span:has-text('Create Outbound Task')",
         ]
-        clicked_create = self._click_first_visible(page, create_btn_selectors, timeout_ms=4000)
-        if clicked_create:
-            page.wait_for_timeout(1200)
+        next_page, _clicked_create = self._click_and_follow_new_tab(page, create_btn_selectors, timeout_ms=4000)
+        self._outbound_page = next_page
+        page = self._outbound_page
 
         # Locate the pickup code input inside the newly opened dialog/sub-view (never header CNPJ)
         code_input_selectors = [
