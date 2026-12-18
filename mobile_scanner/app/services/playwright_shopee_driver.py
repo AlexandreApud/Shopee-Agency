@@ -1,7 +1,10 @@
 """
 Live Shopee SPX gateway powered by a dedicated, thread-safe Playwright worker.
-Maintains a warm authenticated Chromium session loaded from `shopee_storage_state.json`
-to minimize latency between iPhone camera scans and Shopee SPX web portal submissions.
+Calibrated directly against the real Shopee SPX SSC web portal DOM and `/sp-api/`
+JSON responses across all 3 operational flows:
+1. Drop-off & Return Receiving: /inbound-management/receive-task ("Drop-off Receive")
+2. Self-Collection Check-in:    /inbound-management/self-collection-receive-new ("Please Scan or Input")
+3. Self-Collection Handover:    /outbound-management/self-collection-outbound ("Create Outbound Task")
 """
 
 import logging
@@ -26,9 +29,19 @@ from app.interfaces.shopee_driver import (
 )
 from app.models.schemas import PackageKind, ScanFormat
 from app.utils.label_store import build_thermal_return_label_html
+from app.utils.logging_setup import record_event
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("spx_scanner.playwright")
 T = TypeVar("T")
+
+_IGNORED_API_SUBSTRINGS = (
+    "/apollo/",
+    "/sp-api/feature",
+    "/sp-api/conf/get",
+    "/admin/point/config",
+    "/admin/locker/conf",
+    "maps.googleapis.com",
+)
 
 
 class PlaywrightShopeeGateway(IShopeeGateway):
@@ -139,7 +152,12 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             diag_dir.mkdir(parents=True, exist_ok=True)
             out_path = diag_dir / f"{tag}_{int(time.time())}.png"
             page.screenshot(path=str(out_path), full_page=False)
-            logger.info("Saved diagnostic screenshot: %s", out_path)
+            record_event(
+                event_type="playwright_diagnostic",
+                message=f"Saved diagnostic screenshot: {out_path.name}",
+                level="WARNING",
+                details={"url": page.url, "tag": tag},
+            )
             return out_path
         except Exception as exc:
             logger.warning("Could not save diagnostic screenshot: %s", exc)
@@ -156,7 +174,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             )
 
     @staticmethod
-    def _click_first_visible(page: Any, selectors: List[str], timeout_ms: int = 4000) -> bool:
+    def _click_first_visible(page: Any, selectors: List[str], timeout_ms: int = 3500) -> bool:
         """Attempts to click the first matching visible element from a list of fallback selectors."""
         for selector in selectors:
             try:
@@ -169,19 +187,101 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         return False
 
     @staticmethod
-    def _find_first_visible_input(page: Any, selectors: List[str], timeout_ms: int = 4000) -> Optional[Any]:
-        """Returns the first visible input locator matching any of the provided selectors."""
+    def _is_ignored_header_or_date_input(placeholder: str) -> bool:
+        """
+        Guards against selecting the agency dropdown input (which displays the agency CNPJ)
+        or date range filter inputs ('Start Time' / 'End Time') on Shopee SSC pages.
+        """
+        text = (placeholder or "").strip()
+        lower = text.lower()
+        if lower in {"start time", "end time", "data inicial", "data final"}:
+            return True
+        if re.search(r"\d{2}\.\d{3}\.\d{3}", text):
+            return True
+        return False
+
+    def _find_action_input(self, page: Any, selectors: List[str], timeout_ms: int = 4000) -> Optional[Any]:
+        """
+        Locates the first visible operational scan/code input matching selectors,
+        skipping the top agency selector and date-range inputs.
+        """
         for selector in selectors:
             try:
-                locator = page.locator(selector).first
-                locator.wait_for(state="visible", timeout=timeout_ms)
-                return locator
+                group = page.locator(selector)
+                count = group.count()
+                if count == 0:
+                    try:
+                        group.first.wait_for(state="visible", timeout=min(timeout_ms, 1200))
+                        count = group.count()
+                    except Exception:
+                        continue
+
+                for idx in range(min(count, 10)):
+                    candidate = group.nth(idx)
+                    try:
+                        if not candidate.is_visible(timeout=200):
+                            continue
+                        if candidate.is_disabled(timeout=200):
+                            continue
+                        placeholder = candidate.get_attribute("placeholder") or ""
+                        if self._is_ignored_header_or_date_input(placeholder):
+                            continue
+                        return candidate
+                    except Exception:
+                        continue
+            except Exception:
+                continue
+        return None
+
+    @staticmethod
+    def _is_operational_spx_api(url: str) -> bool:
+        """Filters out config/apollo polling noise to capture real scan/task API responses."""
+        if "/sp-api/" not in url and "/api/" not in url:
+            return False
+        return not any(ignored in url for ignored in _IGNORED_API_SUBSTRINGS)
+
+    @staticmethod
+    def _extract_spx_api_feedback(api_events: List[Dict[str, Any]]) -> tuple[Optional[bool], Optional[str], Dict[str, Any]]:
+        """
+        Inspects captured Shopee `/sp-api/` JSON payloads.
+        Shopee SPX APIs consistently return `retcode: 0` for success and non-zero with `message` on error.
+        """
+        for ev in reversed(api_events):
+            body = ev.get("json")
+            if not isinstance(body, dict):
+                continue
+            if "retcode" in body:
+                retcode = body.get("retcode")
+                msg = str(body.get("message") or body.get("msg") or "").strip()
+                data = body.get("data") if isinstance(body.get("data"), dict) else {}
+                return (retcode == 0), (msg or None), data
+        return None, None, {}
+
+    @staticmethod
+    def _extract_visible_error_toast(page: Any) -> Optional[str]:
+        """Reads visible Shopee SSC error alert or toast text if present."""
+        error_selectors = [
+            ".ssc-message-error",
+            ".ssc-notification-error",
+            ".ant-message-error",
+            "[role='alert']",
+        ]
+        for err_sel in error_selectors:
+            try:
+                loc = page.locator(err_sel).first
+                if loc.is_visible(timeout=200):
+                    text = (loc.inner_text() or "").strip()
+                    if text and any(
+                        kw in text.lower()
+                        for kw in ("error", "erro", "invalid", "inválid", "not found", "não encontrad", "fail", "falh")
+                    ):
+                        return text
             except Exception:
                 continue
         return None
 
     # -------------------------------------------------------------------------
-    # INBOUND WORKFLOW (Drop-off & Return at /inbound-management/receive-task)
+    # 1. INBOUND WORKFLOW (Drop-off & Return at /inbound-management/receive-task)
     # -------------------------------------------------------------------------
     def ensure_inbound_task_ready(self) -> bool:
         return self._run_on_worker(self._ensure_inbound_task_ready_sync)
@@ -197,18 +297,20 @@ class PlaywrightShopeeGateway(IShopeeGateway):
 
         if self._settings.shopee_inbound_task_path not in (page.url or ""):
             page.goto(target_url, wait_until="domcontentloaded")
-            page.wait_for_timeout(1500)
+            page.wait_for_timeout(1800)
             self._assert_not_redirected_to_login(page)
 
-        # Try clicking "Receber Postagem" button if we are on the landing view
+        # Calibrated exact button from dom_snapshot.json: "Drop-off Receive"
         receive_btn_selectors = [
+            "button:has-text('Drop-off Receive')",
             "button:has-text('Receber Postagem')",
             "button:has-text('Receber postagem')",
+            "span:has-text('Drop-off Receive')",
             "span:has-text('Receber Postagem')",
-            "button:has-text('Receive Drop-off')",
-            "button:has-text('Receber')",
         ]
-        self._click_first_visible(page, receive_btn_selectors, timeout_ms=2500)
+        clicked = self._click_first_visible(page, receive_btn_selectors, timeout_ms=2500)
+        if clicked:
+            page.wait_for_timeout(1000)
         return True
 
     def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
@@ -221,15 +323,17 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         self._assert_not_redirected_to_login(page)
 
         input_selectors = [
-            "input[placeholder*='código' i]",
-            "input[placeholder*='rastreio' i]",
-            "input[placeholder*='scan' i]",
-            "input[placeholder*='tracking' i]",
+            "input[placeholder='Please Scan or Input']",
+            "input[placeholder*='Scan' i]",
+            "input[placeholder*='Tracking' i]",
             "input[placeholder*='AWB' i]",
-            "input[placeholder*='pedido' i]",
-            "input[type='text']:visible",
+            "input[placeholder*='rastreio' i]",
+            "input[placeholder*='código' i]",
+            ".ssc-dialog input[type='text']",
+            ".ssc-modal input[type='text']",
+            "input[placeholder='Please Input']",
         ]
-        scan_input = self._find_first_visible_input(page, input_selectors, timeout_ms=5000)
+        scan_input = self._find_action_input(page, input_selectors, timeout_ms=5000)
         if scan_input is None:
             diag = self._save_diagnostic_screenshot(page, "inbound_input_not_found")
             return DriverInboundResult(
@@ -237,7 +341,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 tracking_code=normalized,
                 package_kind=PackageKind.UNKNOWN,
                 message=(
-                    "Campo de leitura não encontrado na tela 'Receber Postagem'. "
+                    "Campo de leitura não encontrado após clicar em 'Drop-off Receive'. "
                     f"Diagnóstico salvo em: {diag.name if diag else 'N/A'}"
                 ),
             )
@@ -245,6 +349,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         captured_pdf_bytes: Optional[bytes] = None
         captured_pdf_type = "application/pdf"
         popup_pages: List[Any] = []
+        api_events: List[Dict[str, Any]] = []
 
         def _on_popup(popup_page: Any) -> None:
             popup_pages.append(popup_page)
@@ -252,10 +357,15 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         def _on_response(response: Any) -> None:
             nonlocal captured_pdf_bytes, captured_pdf_type
             try:
+                r_url = response.url
                 ctype = (response.headers.get("content-type") or "").lower()
                 if "application/pdf" in ctype:
                     captured_pdf_bytes = response.body()
                     captured_pdf_type = "application/pdf"
+                    return
+                if self._is_operational_spx_api(r_url) and "application/json" in ctype:
+                    payload = response.json()
+                    api_events.append({"url": r_url.split("?")[0], "status": response.status, "json": payload})
             except Exception:
                 pass
 
@@ -266,36 +376,36 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             scan_input.fill("")
             scan_input.fill(normalized)
             scan_input.press("Enter")
-            # Wait briefly for SPX portal toast, modal, PDF response, or popup print window
             page.wait_for_timeout(1200)
         finally:
             page.remove_listener("popup", _on_popup)
             page.remove_listener("response", _on_response)
 
-        # Inspect page body for explicit error alerts from Shopee SPX
-        error_selectors = [
-            ".ssc-message-error",
-            ".ant-message-error",
-            "[role='alert']:has-text('erro')",
-            "[role='alert']:has-text('inválido')",
-            "[role='alert']:has-text('não encontrado')",
-        ]
-        for err_sel in error_selectors:
-            try:
-                loc = page.locator(err_sel).first
-                if loc.is_visible(timeout=200):
-                    err_text = (loc.inner_text() or "").strip()
-                    if err_text:
-                        return DriverInboundResult(
-                            success=False,
-                            tracking_code=normalized,
-                            package_kind=PackageKind.UNKNOWN,
-                            message=f"Shopee SPX recusou {normalized}: {err_text}",
-                        )
-            except Exception:
-                continue
+        if api_events:
+            record_event(
+                event_type="spx_inbound_api_trace",
+                message=f"Captured {len(api_events)} SPX API response(s) for {normalized}",
+                details={"code": normalized, "responses": api_events[:5]},
+            )
 
-        # Detect whether the scanned parcel triggered a return print flow
+        api_ok, api_msg, _api_data = self._extract_spx_api_feedback(api_events)
+        if api_ok is False:
+            return DriverInboundResult(
+                success=False,
+                tracking_code=normalized,
+                package_kind=PackageKind.UNKNOWN,
+                message=f"Shopee SPX recusou {normalized}: {api_msg or 'Erro na API'}",
+            )
+
+        toast_err = self._extract_visible_error_toast(page)
+        if toast_err:
+            return DriverInboundResult(
+                success=False,
+                tracking_code=normalized,
+                package_kind=PackageKind.UNKNOWN,
+                message=f"Shopee SPX recusou {normalized}: {toast_err}",
+            )
+
         is_return_detected = (
             scan_format == ScanFormat.BARCODE
             or captured_pdf_bytes is not None
@@ -303,7 +413,6 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             or self._has_visible_print_prompt(page)
         )
 
-        # Extract HTML from popup window if Shopee opened a print preview popup
         label_bytes = captured_pdf_bytes
         label_content_type = captured_pdf_type
         if label_bytes is None and popup_pages:
@@ -328,7 +437,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 requires_print=True,
                 label_bytes=label_bytes,
                 label_content_type=label_content_type,
-                message=f"Devolução {normalized} bipada no SPX! Etiqueta pronta para impressão.",
+                message=f"Devolução {normalized} bipada no SPX! Etiqueta pronta.",
             )
 
         return DriverInboundResult(
@@ -336,17 +445,15 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             tracking_code=normalized,
             package_kind=PackageKind.DROPOFF,
             requires_print=False,
-            message=f"Postagem {normalized} bipada com sucesso no Shopee SPX.",
+            message=f"Postagem {normalized} recebida com sucesso no Shopee SPX.",
         )
 
     @staticmethod
     def _has_visible_print_prompt(page: Any) -> bool:
         """Checks if Shopee SPX displayed a return/print label button or modal."""
         print_selectors = [
-            "button:has-text('Imprimir')",
             "button:has-text('Print')",
-            "text=/devolução/i",
-            "text=/etiqueta/i",
+            "button:has-text('Imprimir')",
         ]
         for sel in print_selectors:
             try:
@@ -357,7 +464,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         return False
 
     # -------------------------------------------------------------------------
-    # SELF-COLLECTION RECEIVE WORKFLOW (/inbound-management/self-collection-receive-new)
+    # 2. SELF-COLLECTION RECEIVE (/inbound-management/self-collection-receive-new)
     # -------------------------------------------------------------------------
     def ensure_collection_receive_ready(self) -> bool:
         return self._run_on_worker(self._ensure_collection_receive_ready_sync)
@@ -372,18 +479,9 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         target_url = self._settings.shopee_collection_receive_url
         if self._settings.shopee_collection_receive_path not in (page.url or ""):
             page.goto(target_url, wait_until="domcontentloaded")
-            page.wait_for_timeout(1500)
+            page.wait_for_timeout(1800)
             self._assert_not_redirected_to_login(page)
 
-        # Click any start/receive button if the page requires opening a check-in task
-        start_selectors = [
-            "button:has-text('Receber Retirada')",
-            "button:has-text('Receber Pacotes')",
-            "button:has-text('Iniciar')",
-            "button:has-text('Check-in')",
-            "button:has-text('Receber')",
-        ]
-        self._click_first_visible(page, start_selectors, timeout_ms=2000)
         return True
 
     def submit_collection_receive_scan(self, code: str) -> DriverCollectionReceiveResult:
@@ -395,62 +493,86 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         page = self._collection_receive_page
         self._assert_not_redirected_to_login(page)
 
+        # Calibrated exact input from dom_snapshot.json: placeholder="Please Scan or Input"
         input_selectors = [
+            "input[placeholder='Please Scan or Input']",
+            "input[placeholder*='Scan' i]",
+            "input[placeholder*='Tracking' i]",
             "input[placeholder*='rastreio' i]",
-            "input[placeholder*='código' i]",
-            "input[placeholder*='pacote' i]",
-            "input[placeholder*='scan' i]",
-            "input[placeholder*='tracking' i]",
-            "input[placeholder*='AWB' i]",
-            "input[type='text']:visible",
         ]
-        scan_input = self._find_first_visible_input(page, input_selectors, timeout_ms=5000)
+        scan_input = self._find_action_input(page, input_selectors, timeout_ms=5000)
         if scan_input is None:
             diag = self._save_diagnostic_screenshot(page, "collection_receive_input_missing")
             return DriverCollectionReceiveResult(
                 success=False,
                 tracking_code=normalized,
                 message=(
-                    "Campo de leitura não localizado em 'self-collection-receive-new'. "
+                    "Campo 'Please Scan or Input' não localizado em self-collection-receive-new. "
                     f"Diagnóstico salvo em: {diag.name if diag else 'N/A'}"
                 ),
             )
 
-        scan_input.click()
-        scan_input.fill("")
-        scan_input.fill(normalized)
-        scan_input.press("Enter")
-        page.wait_for_timeout(1000)
+        api_events: List[Dict[str, Any]] = []
 
-        error_selectors = [
-            ".ssc-message-error",
-            ".ant-message-error",
-            "[role='alert']:has-text('erro')",
-            "[role='alert']:has-text('inválido')",
-            "[role='alert']:has-text('não encontrado')",
-        ]
-        for err_sel in error_selectors:
+        def _on_response(response: Any) -> None:
             try:
-                loc = page.locator(err_sel).first
-                if loc.is_visible(timeout=200):
-                    err_text = (loc.inner_text() or "").strip()
-                    if err_text:
-                        return DriverCollectionReceiveResult(
-                            success=False,
-                            tracking_code=normalized,
-                            message=f"Shopee SPX recusou entrada de retirada {normalized}: {err_text}",
-                        )
+                r_url = response.url
+                ctype = (response.headers.get("content-type") or "").lower()
+                if self._is_operational_spx_api(r_url) and "application/json" in ctype:
+                    api_events.append({"url": r_url.split("?")[0], "status": response.status, "json": response.json()})
             except Exception:
-                continue
+                pass
+
+        page.on("response", _on_response)
+        try:
+            scan_input.click()
+            scan_input.fill("")
+            scan_input.fill(normalized)
+            scan_input.press("Enter")
+            page.wait_for_timeout(1100)
+        finally:
+            page.remove_listener("response", _on_response)
+
+        if api_events:
+            record_event(
+                event_type="spx_collection_receive_api_trace",
+                message=f"Captured {len(api_events)} SPX API response(s) for collection check-in {normalized}",
+                details={"code": normalized, "responses": api_events[:5]},
+            )
+
+        api_ok, api_msg, api_data = self._extract_spx_api_feedback(api_events)
+        if api_ok is False:
+            return DriverCollectionReceiveResult(
+                success=False,
+                tracking_code=normalized,
+                message=f"Shopee SPX recusou entrada de retirada {normalized}: {api_msg or 'Erro na API'}",
+            )
+
+        toast_err = self._extract_visible_error_toast(page)
+        if toast_err:
+            return DriverCollectionReceiveResult(
+                success=False,
+                tracking_code=normalized,
+                message=f"Shopee SPX recusou entrada de retirada {normalized}: {toast_err}",
+            )
+
+        shelf = str(
+            api_data.get("rack_no")
+            or api_data.get("shelf_no")
+            or api_data.get("bin_code")
+            or api_data.get("location")
+            or ""
+        ).strip() or None
 
         return DriverCollectionReceiveResult(
             success=True,
             tracking_code=normalized,
-            message=f"Pacote de retirada {normalized} recebido com sucesso no Shopee SPX.",
+            shelf_location=shelf,
+            message=f"Retirada {normalized} recebida no Shopee SPX" + (f" ({shelf})" if shelf else "."),
         )
 
     # -------------------------------------------------------------------------
-    # OUTBOUND WORKFLOW (Self-Collection at /outbound-management/self-collection-outbound)
+    # 3. OUTBOUND WORKFLOW (/outbound-management/self-collection-outbound)
     # -------------------------------------------------------------------------
     def create_outbound_task(self, pickup_code: str) -> DriverOutboundTask:
         return self._run_on_worker(lambda: self._create_outbound_task_sync(pickup_code))
@@ -464,29 +586,33 @@ class PlaywrightShopeeGateway(IShopeeGateway):
 
         page = self._outbound_page
         page.goto(self._settings.shopee_outbound_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(1800)
         self._assert_not_redirected_to_login(page)
 
-        # Step 1: Click "Criar tarefa de expedição"
+        # Calibrated exact button from dom_snapshot.json: "Create Outbound Task"
         create_btn_selectors = [
+            "button:has-text('Create Outbound Task')",
             "button:has-text('Criar tarefa de expedição')",
             "button:has-text('Criar Tarefa de Expedição')",
-            "span:has-text('Criar tarefa de expedição')",
-            "button:has-text('Create Outbound Task')",
-            "button:has-text('Criar tarefa')",
+            "span:has-text('Create Outbound Task')",
         ]
-        self._click_first_visible(page, create_btn_selectors, timeout_ms=4000)
-        page.wait_for_timeout(800)
+        clicked_create = self._click_first_visible(page, create_btn_selectors, timeout_ms=4000)
+        if clicked_create:
+            page.wait_for_timeout(1200)
 
-        # Step 2: Fill the buyer pickup code
+        # Locate the pickup code input inside the newly opened dialog/sub-view (never header CNPJ)
         code_input_selectors = [
-            "input[placeholder*='retirada' i]",
-            "input[placeholder*='código' i]",
+            ".ssc-dialog input[type='text']",
+            ".ssc-modal input[type='text']",
             "input[placeholder*='PIN' i]",
-            "input[placeholder*='pickup' i]",
-            "input[type='text']:visible",
+            "input[placeholder*='Pickup' i]",
+            "input[placeholder*='Collection' i]",
+            "input[placeholder*='Code' i]",
+            "input[placeholder*='Scan' i]",
+            "input[placeholder*='retirada' i]",
+            "input[placeholder='Please Input']",
         ]
-        code_input = self._find_first_visible_input(page, code_input_selectors, timeout_ms=5000)
+        code_input = self._find_action_input(page, code_input_selectors, timeout_ms=5000)
         if code_input is None:
             diag = self._save_diagnostic_screenshot(page, "outbound_input_not_found")
             return DriverOutboundTask(
@@ -495,33 +621,75 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 pickup_code=cleaned,
                 recipient_name="",
                 message=(
-                    "Campo de código de retirada não encontrado na tela de expedição. "
+                    "Campo de código de retirada não encontrado após clicar em 'Create Outbound Task'. "
                     f"Diagnóstico salvo em: {diag.name if diag else 'N/A'}"
                 ),
             )
 
-        code_input.click()
-        code_input.fill("")
-        code_input.fill(cleaned)
-        code_input.press("Enter")
-        page.wait_for_timeout(1500)
+        api_events: List[Dict[str, Any]] = []
 
-        # Try clicking Search/Confirm if pressing Enter did not auto-submit
-        self._click_first_visible(
-            page,
-            ["button:has-text('Pesquisar')", "button:has-text('Confirmar')", "button:has-text('Buscar')"],
-            timeout_ms=1000,
-        )
-        page.wait_for_timeout(1000)
+        def _on_response(response: Any) -> None:
+            try:
+                r_url = response.url
+                ctype = (response.headers.get("content-type") or "").lower()
+                if self._is_operational_spx_api(r_url) and "application/json" in ctype:
+                    api_events.append({"url": r_url.split("?")[0], "status": response.status, "json": response.json()})
+            except Exception:
+                pass
 
-        # Parse tracking numbers (BR...) and recipient information visible on the SPX screen
+        page.on("response", _on_response)
+        try:
+            code_input.click()
+            code_input.fill("")
+            code_input.fill(cleaned)
+            code_input.press("Enter")
+            page.wait_for_timeout(1200)
+
+            self._click_first_visible(
+                page,
+                [
+                    ".ssc-dialog button:has-text('Confirm')",
+                    ".ssc-dialog button:has-text('Search')",
+                    ".ssc-dialog button:has-text('OK')",
+                    "button:has-text('Confirm')",
+                    "button:has-text('Pesquisar')",
+                ],
+                timeout_ms=1000,
+            )
+            page.wait_for_timeout(1200)
+        finally:
+            page.remove_listener("response", _on_response)
+
+        if api_events:
+            record_event(
+                event_type="spx_outbound_lookup_api_trace",
+                message=f"Captured {len(api_events)} SPX API response(s) for pickup lookup {cleaned}",
+                details={"pickup_code": cleaned, "responses": api_events[:5]},
+            )
+
+        api_ok, api_msg, _api_data = self._extract_spx_api_feedback(api_events)
+        if api_ok is False:
+            return DriverOutboundTask(
+                success=False,
+                task_id="",
+                pickup_code=cleaned,
+                recipient_name="",
+                message=f"Shopee SPX recusou o código '{cleaned}': {api_msg or 'Código inválido'}",
+            )
+
         body_text = ""
         try:
             body_text = page.locator("body").inner_text(timeout=3000)
         except Exception:
             pass
 
-        tracking_codes = list(dict.fromkeys(re.findall(r"\bBR[A-Z0-9]{10,16}\b", body_text)))
+        # Collect BR tracking codes from both API JSON and rendered DOM
+        json_blob = str(api_events)
+        tracking_codes = list(
+            dict.fromkeys(
+                re.findall(r"\bBR[A-Z0-9]{10,16}\b", json_blob) + re.findall(r"\bBR[A-Z0-9]{10,16}\b", body_text)
+            )
+        )
         if not tracking_codes:
             self._save_diagnostic_screenshot(page, "outbound_no_packages_found")
             return DriverOutboundTask(
@@ -529,7 +697,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 task_id="",
                 pickup_code=cleaned,
                 recipient_name="",
-                message=f"Nenhum pacote encontrado no SPX para o código '{cleaned}'. Verifique o código digitado.",
+                message=f"Nenhum pacote localizado na Shopee para o código '{cleaned}'. Verifique se o código está correto.",
             )
 
         recipient_name = self._extract_recipient_name(body_text, fallback=f"Cliente ({cleaned})")
@@ -542,16 +710,16 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             pickup_code=cleaned,
             recipient_name=recipient_name,
             packages=packages,
-            message=f"Tarefa criada no SPX! {len(packages)} pacote(s) localizado(s) para {recipient_name}.",
+            message=f"Código validado na Shopee! {len(packages)} pacote(s) de {recipient_name}.",
         )
         self._active_outbound_tasks[task_id] = task
         return task
 
     @staticmethod
     def _extract_recipient_name(body_text: str, fallback: str) -> str:
-        """Extracts buyer/recipient name from Shopee SPX page text using common label patterns."""
+        """Extracts buyer/recipient name from Shopee SPX page text using EN/PT label patterns."""
         patterns = [
-            r"(?:Comprador|Destinatário|Nome|Recipient|Buyer)\s*[:\-]\s*([^\n\r]{2,60})",
+            r"(?:Buyer Name|Recipient Name|Recipient|Buyer|Comprador|Destinatário|Nome)\s*[:\-]\s*([^\n\r]{2,60})",
         ]
         for pattern in patterns:
             match = re.search(pattern, body_text, flags=re.IGNORECASE)
@@ -578,13 +746,14 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         self._assert_not_redirected_to_login(page)
 
         scan_input_selectors = [
-            "input[placeholder*='rastreio' i]",
-            "input[placeholder*='pacote' i]",
-            "input[placeholder*='scan' i]",
+            "input[placeholder='Please Scan or Input']",
+            "input[placeholder*='Scan' i]",
+            "input[placeholder*='Tracking' i]",
             "input[placeholder*='QR' i]",
-            "input[type='text']:visible",
+            ".ssc-dialog input[type='text']",
+            "input[placeholder='Please Input']",
         ]
-        scan_input = self._find_first_visible_input(page, scan_input_selectors, timeout_ms=4000)
+        scan_input = self._find_action_input(page, scan_input_selectors, timeout_ms=4000)
         if scan_input is None:
             self._save_diagnostic_screenshot(page, "outbound_scan_input_missing")
             return DriverOutboundScanResult(
@@ -593,11 +762,34 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 message="Campo de leitura do QR Code do pacote não localizado na tela de expedição.",
             )
 
-        scan_input.click()
-        scan_input.fill("")
-        scan_input.fill(normalized)
-        scan_input.press("Enter")
-        page.wait_for_timeout(900)
+        api_events: List[Dict[str, Any]] = []
+
+        def _on_response(response: Any) -> None:
+            try:
+                r_url = response.url
+                ctype = (response.headers.get("content-type") or "").lower()
+                if self._is_operational_spx_api(r_url) and "application/json" in ctype:
+                    api_events.append({"url": r_url.split("?")[0], "status": response.status, "json": response.json()})
+            except Exception:
+                pass
+
+        page.on("response", _on_response)
+        try:
+            scan_input.click()
+            scan_input.fill("")
+            scan_input.fill(normalized)
+            scan_input.press("Enter")
+            page.wait_for_timeout(1000)
+        finally:
+            page.remove_listener("response", _on_response)
+
+        api_ok, api_msg, _ = self._extract_spx_api_feedback(api_events)
+        if api_ok is False:
+            return DriverOutboundScanResult(
+                success=False,
+                tracking_code=normalized,
+                message=f"Shopee SPX recusou {normalized}: {api_msg or 'Pacote inválido'}",
+            )
 
         for pkg in task.packages:
             if pkg.tracking_code.upper() == normalized:
@@ -605,7 +797,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 return DriverOutboundScanResult(
                     success=True,
                     tracking_code=pkg.tracking_code,
-                    message=f"Pacote {pkg.tracking_code} conferido no Shopee SPX!",
+                    message=f"Pacote {pkg.tracking_code} conferido na Shopee SPX!",
                 )
 
         return DriverOutboundScanResult(
@@ -630,11 +822,12 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         self._assert_not_redirected_to_login(page)
 
         complete_selectors = [
-            "button:has-text('Concluir')",
-            "button:has-text('Finalizar')",
-            "button:has-text('Confirmar Entrega')",
             "button:has-text('Complete')",
+            "button:has-text('Concluir')",
+            "button:has-text('Finish')",
+            "button:has-text('Confirm')",
             "button:has-text('Submit')",
+            "button:has-text('Finalizar')",
         ]
         clicked = self._click_first_visible(page, complete_selectors, timeout_ms=5000)
         if not clicked:
@@ -643,16 +836,21 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 success=False,
                 completed_count=0,
                 message=(
-                    "Botão 'Concluir' não encontrado na tela do SPX. "
+                    "Botão 'Complete / Concluir' não encontrado na tela do SPX. "
                     f"Diagnóstico salvo em: {diag.name if diag else 'N/A'}"
                 ),
             )
 
         page.wait_for_timeout(1200)
-        # Handle optional confirmation modal ("Confirmar" / "OK")
         self._click_first_visible(
             page,
-            ["button:has-text('Confirmar')", "button:has-text('Sim')", "button:has-text('OK')"],
+            [
+                ".ssc-dialog button:has-text('Confirm')",
+                ".ssc-dialog button:has-text('OK')",
+                "button:has-text('Confirm')",
+                "button:has-text('Confirmar')",
+                "button:has-text('OK')",
+            ],
             timeout_ms=1500,
         )
         page.wait_for_timeout(800)
@@ -662,7 +860,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         return DriverOutboundCompleteResult(
             success=True,
             completed_count=completed_count,
-            message=f"Saída concluída no Shopee SPX ({completed_count} pacote(s) entregue(s)).",
+            message=f"Retirada concluída na Shopee SPX ({completed_count} pacote(s) entregue(s)).",
         )
 
     def _teardown_browser(self) -> None:
