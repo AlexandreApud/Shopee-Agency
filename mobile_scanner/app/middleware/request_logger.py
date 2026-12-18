@@ -40,6 +40,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             raise
 
         elapsed_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+        # Prevent iOS Safari from serving stale cached JS/CSS modules after container updates
+        if path == "/" or path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+
         # Skip noisy static asset 200 OK entries to keep operational logs clean, but always log errors
         is_static_ok = path.startswith("/static/") and response.status_code < 400
         if not is_static_ok:

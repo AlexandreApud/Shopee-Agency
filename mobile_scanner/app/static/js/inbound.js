@@ -4,9 +4,9 @@
  * - Return barcodes trigger the printable thermal label modal popup.
  */
 
-import { api } from "./api.js";
-import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js";
-import { CameraScanner } from "./scanner.js";
+import { api } from "./api.js?v=3";
+import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=3";
+import { CameraScanner } from "./scanner.js?v=3";
 
 export class InboundControllerUI {
   constructor() {
