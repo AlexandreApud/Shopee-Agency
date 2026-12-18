@@ -4,9 +4,9 @@
  * - Return barcodes trigger the printable thermal label modal popup.
  */
 
-import { api } from "./api.js?v=4";
-import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=4";
-import { CameraScanner } from "./scanner.js?v=4";
+import { api } from "./api.js?v=5";
+import { playDropoffBeep, playErrorBeep, playReturnAlertBeep, unlockAudio } from "./audio.js?v=5";
+import { CameraScanner } from "./scanner.js?v=5";
 
 export class InboundControllerUI {
   constructor() {
@@ -19,6 +19,8 @@ export class InboundControllerUI {
     this.totalEl = document.getElementById("inbound-total-count");
     this.dropoffEl = document.getElementById("inbound-dropoff-count");
     this.returnEl = document.getElementById("inbound-return-count");
+    this.taskBadgeEl = document.getElementById("inbound-task-badge");
+    this.completeBtn = document.getElementById("btn-inbound-complete");
     this.feedbackEl = document.getElementById("inbound-feedback");
     this.historyEl = document.getElementById("inbound-history-list");
     this.cameraBtn = document.getElementById("btn-inbound-camera-toggle");
@@ -67,6 +69,11 @@ export class InboundControllerUI {
       const summary = await api.resetInboundSession();
       this.renderSummary(summary);
       this.showFeedback("Sessão de recebimento reiniciada.", "success");
+    });
+
+    this.completeBtn?.addEventListener("click", async () => {
+      unlockAudio();
+      await this.handleCompleteTask();
     });
 
     const closeModal = () => this.closePrintModal();
@@ -220,6 +227,32 @@ export class InboundControllerUI {
     this.scanner.resume();
   }
 
+  async handleCompleteTask() {
+    if (!this.completeBtn) return;
+    this.completeBtn.disabled = true;
+    this.completeBtn.textContent = "Concluindo na Shopee SPX...";
+    try {
+      const res = await api.completeInboundTask();
+      if (!res.success) {
+        playErrorBeep();
+        this.showFeedback(res.message, "error");
+        this.completeBtn.disabled = false;
+        this.completeBtn.textContent = "✅ Concluir Recebimento (Fechar Tarefa)";
+        return;
+      }
+      playDropoffBeep();
+      this.showFeedback(`✅ ${res.message}`, "success");
+      // Automatically prepare next task so operator can immediately serve next seller
+      const nextSummary = await api.startInboundSession();
+      this.renderSummary(nextSummary);
+    } catch (err) {
+      playErrorBeep();
+      this.showFeedback(err.message, "error");
+      this.completeBtn.disabled = false;
+      this.completeBtn.textContent = "✅ Concluir Recebimento (Fechar Tarefa)";
+    }
+  }
+
   showFeedback(message, variant) {
     this.feedbackEl.textContent = message;
     this.feedbackEl.className = `scan-feedback feedback-${variant}`;
@@ -230,6 +263,18 @@ export class InboundControllerUI {
     this.totalEl.textContent = summary.total_scanned;
     this.dropoffEl.textContent = summary.dropoff_count;
     this.returnEl.textContent = summary.return_count;
+
+    if (this.taskBadgeEl) {
+      this.taskBadgeEl.textContent = summary.receive_task_id
+        ? `Tarefa: ${summary.receive_task_id}`
+        : "Tarefa: aguardando...";
+    }
+    if (this.completeBtn) {
+      this.completeBtn.disabled = !summary.receive_task_id || summary.total_scanned === 0;
+      this.completeBtn.textContent = summary.receive_task_id
+        ? `✅ Concluir Recebimento (${summary.total_scanned})`
+        : "✅ Concluir Recebimento (Fechar Tarefa)";
+    }
 
     if (!summary.recent_items || summary.recent_items.length === 0) {
       this.historyEl.innerHTML = '<li class="empty-item">Nenhum pacote bipado nesta sessão.</li>';
@@ -242,6 +287,7 @@ export class InboundControllerUI {
         const badge = isReturn
           ? '<span class="pill pill-orange">DEVOLUÇÃO</span>'
           : '<span class="pill pill-green">POSTAGEM</span>';
+        const sender = item.sender_name ? ` • ${item.sender_name}` : "";
         const reprintBtn =
           isReturn && item.label
             ? `<button class="btn-ghost btn-reprint" data-code="${item.code}" data-id="${item.label.label_id}" data-url="${item.label.label_url}" type="button">🖨️</button>`
@@ -250,7 +296,7 @@ export class InboundControllerUI {
           <li class="scan-item">
             <div>
               <div class="scan-code">${item.code}</div>
-              <div class="muted-note" style="margin:2px 0 0;">${badge}</div>
+              <div class="muted-note" style="margin:2px 0 0;">${badge}${sender}</div>
             </div>
             ${reprintBtn}
           </li>

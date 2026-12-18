@@ -10,6 +10,7 @@ from typing import Dict
 
 from app.interfaces.shopee_driver import (
     DriverCollectionReceiveResult,
+    DriverInboundCompleteResult,
     DriverInboundResult,
     DriverOutboundCompleteResult,
     DriverOutboundPackage,
@@ -32,6 +33,8 @@ class MockShopeeGateway(IShopeeGateway):
 
     def __init__(self) -> None:
         self._outbound_tasks: Dict[str, DriverOutboundTask] = {}
+        self._active_inbound_task_id: str | None = None
+        self._inbound_task_count: int = 0
 
     def get_driver_name(self) -> str:
         return "mock"
@@ -39,8 +42,30 @@ class MockShopeeGateway(IShopeeGateway):
     def is_authenticated(self) -> bool:
         return True
 
-    def ensure_inbound_task_ready(self) -> bool:
-        return True
+    def ensure_inbound_task_ready(self) -> str:
+        if not self._active_inbound_task_id:
+            self._active_inbound_task_id = f"DRT_MOCK_{uuid.uuid4().hex[:6].upper()}"
+            self._inbound_task_count = 0
+        return self._active_inbound_task_id
+
+    def complete_inbound_task(self) -> DriverInboundCompleteResult:
+        if not self._active_inbound_task_id:
+            return DriverInboundCompleteResult(
+                success=False,
+                receive_task_id=None,
+                completed_count=0,
+                message="Nenhuma tarefa de recebimento ativa para concluir.",
+            )
+        finished_id = self._active_inbound_task_id
+        count = self._inbound_task_count
+        self._active_inbound_task_id = None
+        self._inbound_task_count = 0
+        return DriverInboundCompleteResult(
+            success=True,
+            receive_task_id=finished_id,
+            completed_count=count,
+            message=f"Tarefa {finished_id} concluída ({count} pacote(s)).",
+        )
 
     def ensure_collection_receive_ready(self) -> bool:
         return True
@@ -75,13 +100,17 @@ class MockShopeeGateway(IShopeeGateway):
 
     def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
         """Simulates submitting a drop-off or return scan into Shopee receive-task."""
+        task_id = self.ensure_inbound_task_ready()
         normalized = code.strip().upper()
+        self._inbound_task_count += 1
         if self._is_return_code(normalized, scan_format):
             label_html = build_thermal_return_label_html(tracking_code=normalized, raw_reference=code)
             return DriverInboundResult(
                 success=True,
                 tracking_code=normalized,
                 package_kind=PackageKind.RETURN,
+                sender_name="Comprador (Devolução Teste)",
+                receive_task_id=task_id,
                 requires_print=True,
                 label_bytes=label_html,
                 label_content_type="text/html; charset=utf-8",
@@ -92,6 +121,8 @@ class MockShopeeGateway(IShopeeGateway):
             success=True,
             tracking_code=normalized,
             package_kind=PackageKind.DROPOFF,
+            sender_name="Loja Teste Ltda",
+            receive_task_id=task_id,
             requires_print=False,
             message=f"Postagem {normalized} recebida com sucesso.",
         )

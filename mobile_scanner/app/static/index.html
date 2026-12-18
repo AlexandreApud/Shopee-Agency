@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SPX Scanner" />
   <title>SPX Scanner LAN - Recebimento &amp; Retirada</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=5" />
   <!-- High-speed QR & 1D Barcode decoder compatible with iOS Safari WebRTC -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 </head>
@@ -80,7 +80,10 @@
     <section id="view-inbound" class="view">
       <div class="view-toolbar">
         <button id="btn-inbound-back" class="btn-back" type="button">← Voltar</button>
-        <div class="toolbar-title">Receber Postagem / Devolução</div>
+        <div class="toolbar-title">
+          Receber Postagem
+          <div id="inbound-task-badge" class="muted-note" style="margin:0; font-size:11px;">Tarefa: abrindo...</div>
+        </div>
         <button id="btn-inbound-reset" class="btn-ghost" type="button">Limpar</button>
       </div>
 
@@ -123,6 +126,13 @@
         />
         <button type="submit" class="btn btn-dark">Enviar</button>
       </form>
+
+      <!-- Complete Drop-off Receive Task Button -->
+      <div class="complete-bar" style="margin-bottom: 12px;">
+        <button id="btn-inbound-complete" class="btn btn-success btn-lg" type="button" disabled>
+          ✅ Concluir Recebimento (Fechar Tarefa)
+        </button>
+      </div>
 
       <!-- Recent Scans List -->
       <div class="card history-card">
@@ -271,6 +281,6 @@
   </div>
 
   <!-- Application Modules -->
-  <script type="module" src="/static/js/app.js?v=4"></script>
+  <script type="module" src="/static/js/app.js?v=5"></script>
 </body>
 </html>

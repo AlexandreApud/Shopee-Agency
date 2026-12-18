@@ -18,9 +18,21 @@ class DriverInboundResult:
     success: bool
     tracking_code: str
     package_kind: PackageKind
+    sender_name: Optional[str] = None
+    receive_task_id: Optional[str] = None
     requires_print: bool = False
     label_bytes: Optional[bytes] = None
     label_content_type: str = "text/html"
+    message: str = ""
+
+
+@dataclass
+class DriverInboundCompleteResult:
+    """Low-level result returned after completing an active Drop-off receive task."""
+
+    success: bool
+    receive_task_id: Optional[str] = None
+    completed_count: int = 0
     message: str = ""
 
 
@@ -91,12 +103,16 @@ class IShopeeGateway(ABC):
         """Checks whether a valid Shopee SPX session is available."""
 
     @abstractmethod
-    def ensure_inbound_task_ready(self) -> bool:
-        """Opens/activates the 'Receber Postagem' screen on inbound-management/receive-task."""
+    def ensure_inbound_task_ready(self) -> Optional[str]:
+        """Ensures an active Drop-off receive task exists and returns its task_id (e.g. DRT...)."""
 
     @abstractmethod
     def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
-        """Submits a scanned drop-off QR code or return barcode to the inbound receiving input."""
+        """Submits a scanned drop-off QR code or return barcode to the active receive task."""
+
+    @abstractmethod
+    def complete_inbound_task(self) -> DriverInboundCompleteResult:
+        """Finalizes and closes the active Drop-off receive task in Shopee SPX."""
 
     @abstractmethod
     def ensure_collection_receive_ready(self) -> bool:

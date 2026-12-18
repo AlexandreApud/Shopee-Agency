@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 
 from app.interfaces.shopee_driver import IShopeeGateway
 from app.models.schemas import (
+    InboundCompleteResponse,
     InboundScanRequest,
     InboundScanResponse,
     InboundSessionSummary,
@@ -42,15 +43,44 @@ class InboundService:
         self._auto_print_returns = auto_print_returns
         self._lock = threading.Lock()
         self._task_active = False
+        self._active_task_id: Optional[str] = None
         self._recent_scans: Dict[str, float] = {}
         self._history: List[InboundScanResponse] = []
 
     def start_receiving_session(self) -> InboundSessionSummary:
-        """Ensures the Shopee SPX 'Receber Postagem' flow is open and returns session state."""
-        ready = self._gateway.ensure_inbound_task_ready()
+        """Ensures an active Shopee SPX Drop-off receive task (DRT...) exists and returns session state."""
+        task_id = self._gateway.ensure_inbound_task_ready()
         with self._lock:
-            self._task_active = ready
+            self._active_task_id = task_id
+            self._task_active = bool(task_id)
             return self._build_summary_locked()
+
+    def complete_receiving_task(self) -> InboundCompleteResponse:
+        """Finalizes the active Shopee SPX Drop-off receive task (DRT...) and resets local batch."""
+        result = self._gateway.complete_inbound_task()
+        with self._lock:
+            if result.success:
+                self._active_task_id = None
+                self._task_active = False
+                self._history.clear()
+                self._recent_scans.clear()
+
+        record_event(
+            event_type="inbound_complete",
+            message=result.message,
+            level="INFO" if result.success else "WARNING",
+            details={
+                "receive_task_id": result.receive_task_id,
+                "completed_count": result.completed_count,
+                "success": result.success,
+            },
+        )
+        return InboundCompleteResponse(
+            success=result.success,
+            receive_task_id=result.receive_task_id,
+            completed_count=result.completed_count,
+            message=result.message,
+        )
 
     def process_scan(self, request: InboundScanRequest) -> InboundScanResponse:
         """
@@ -124,6 +154,8 @@ class InboundService:
             )
 
         with self._lock:
+            if driver_result.receive_task_id:
+                self._active_task_id = driver_result.receive_task_id
             self._task_active = True
             total_count = len(self._history) + (1 if driver_result.success else 0)
             return_count = self._count_returns_locked() + (
@@ -133,6 +165,8 @@ class InboundService:
                 success=driver_result.success,
                 code=driver_result.tracking_code,
                 package_kind=driver_result.package_kind,
+                sender_name=driver_result.sender_name,
+                receive_task_id=driver_result.receive_task_id or self._active_task_id,
                 requires_print=driver_result.requires_print,
                 label=label_payload,
                 duplicate_suppressed=False,
@@ -189,6 +223,7 @@ class InboundService:
         total = len(self._history)
         return InboundSessionSummary(
             task_active=self._task_active,
+            receive_task_id=self._active_task_id,
             total_scanned=total,
             dropoff_count=total - return_count,
             return_count=return_count,

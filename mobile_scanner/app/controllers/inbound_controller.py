@@ -6,6 +6,7 @@ Delegates all business logic to the injected InboundService.
 from typing import Optional
 
 from app.models.schemas import (
+    InboundCompleteResponse,
     InboundScanRequest,
     InboundScanResponse,
     InboundSessionSummary,
@@ -35,6 +36,10 @@ class InboundController:
     def reset_session(self) -> InboundSessionSummary:
         """Clears local scan history and debounce cache."""
         return self._service.clear_session_history()
+
+    def complete_task(self) -> InboundCompleteResponse:
+        """Finalizes and closes the active Shopee SPX Drop-off receive task."""
+        return self._service.complete_receiving_task()
 
     def get_label(self, label_id: str) -> Optional[StoredLabel]:
         """Fetches stored printable return label payload by ID."""

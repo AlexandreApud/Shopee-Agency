@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from app.controllers.inbound_controller import InboundController
 from app.models.schemas import (
+    InboundCompleteResponse,
     InboundScanRequest,
     InboundScanResponse,
     InboundSessionSummary,
@@ -41,6 +42,14 @@ def build_inbound_router(controller: InboundController) -> APIRouter:
     def reset_inbound_session() -> InboundSessionSummary:
         """Clears the local receiving batch counter and history."""
         return controller.reset_session()
+
+    @router.post("/complete", response_model=InboundCompleteResponse)
+    def complete_inbound_task() -> InboundCompleteResponse:
+        """Completes and closes the active Shopee SPX Drop-off receive task (DRT...)."""
+        try:
+            return controller.complete_task()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @router.get("/labels/{label_id}")
     def get_return_label(label_id: str) -> Response:

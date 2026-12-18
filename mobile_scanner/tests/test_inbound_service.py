@@ -68,3 +68,21 @@ def test_clear_session_resets_counters_and_debounce():
     rescan = service.process_scan(InboundScanRequest(code="BR26000111222B", scan_format=ScanFormat.QR_CODE))
     assert rescan.duplicate_suppressed is False
     assert rescan.session_total_count == 1
+
+
+def test_complete_receiving_task_closes_active_drt_and_resets_session():
+    """Completing the active Drop-off task must close DRT ID and reset local counters."""
+    service = InboundService(gateway=MockShopeeGateway(), label_store=LabelStore(), debounce_seconds=1.0)
+    started = service.start_receiving_session()
+    assert started.receive_task_id is not None
+
+    service.process_scan(InboundScanRequest(code="BR264840998528P", scan_format=ScanFormat.QR_CODE))
+    completed = service.complete_receiving_task()
+
+    assert completed.success is True
+    assert completed.receive_task_id == started.receive_task_id
+    assert completed.completed_count == 1
+
+    after = service.get_session_summary()
+    assert after.total_scanned == 0
+    assert after.receive_task_id is None

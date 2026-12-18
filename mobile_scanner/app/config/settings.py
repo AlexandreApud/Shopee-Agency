@@ -48,6 +48,8 @@ class Settings:
     shopee_diagnostics_dir: Path
 
     scan_debounce_seconds: float
+    agency_latitude: float
+    agency_longitude: float
     print_queue_dir: Path
     auto_print_returns: bool
     printer_name: str
@@ -114,6 +116,8 @@ def get_settings() -> Settings:
         shopee_session_state_path=Path(os.environ.get("SHOPEE_SESSION_STATE_PATH", str(default_session_path))),
         shopee_diagnostics_dir=Path(os.environ.get("SHOPEE_DIAGNOSTICS_DIR", str(default_diag_dir))),
         scan_debounce_seconds=float(os.environ.get("SCAN_DEBOUNCE_SECONDS", "2.5")),
+        agency_latitude=float(os.environ.get("AGENCY_LATITUDE", "0.0")),
+        agency_longitude=float(os.environ.get("AGENCY_LONGITUDE", "0.0")),
         print_queue_dir=Path(os.environ.get("PRINT_QUEUE_DIR", str(default_print_queue_dir))),
         auto_print_returns=_parse_bool(os.environ.get("AUTO_PRINT_RETURNS"), default=True),
         printer_name=os.environ.get("PRINTER_NAME", "").strip(),

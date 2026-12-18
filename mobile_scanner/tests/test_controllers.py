@@ -30,6 +30,8 @@ def _build_test_settings(tmp_path: Path) -> Settings:
         shopee_session_state_path=tmp_path / "session.json",
         shopee_diagnostics_dir=tmp_path / "diag",
         scan_debounce_seconds=1.0,
+        agency_latitude=-23.76,
+        agency_longitude=-46.81,
         print_queue_dir=tmp_path / "print_queue",
         auto_print_returns=True,
         printer_name="Bluetooth Printer",
@@ -88,6 +90,7 @@ def test_fastapi_factory_registers_expected_routes(tmp_path: Path):
     assert "/api/inbound/scan" in paths
     assert "/api/inbound/summary" in paths
     assert "/api/inbound/reset" in paths
+    assert "/api/inbound/complete" in paths
     assert "/api/inbound/labels/{label_id}" in paths
     assert "/api/inbound/labels/{label_id}/print" in paths
     assert "/api/collection-receive/start" in paths

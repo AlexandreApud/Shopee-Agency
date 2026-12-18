@@ -2,11 +2,11 @@
  * Main application entrypoint coordinating view navigation and server status diagnostics.
  */
 
-import { api } from "./api.js?v=4";
-import { unlockAudio } from "./audio.js?v=4";
-import { CollectionReceiveControllerUI } from "./collection_receive.js?v=4";
-import { InboundControllerUI } from "./inbound.js?v=4";
-import { OutboundControllerUI } from "./outbound.js?v=4";
+import { api } from "./api.js?v=5";
+import { unlockAudio } from "./audio.js?v=5";
+import { CollectionReceiveControllerUI } from "./collection_receive.js?v=5";
+import { InboundControllerUI } from "./inbound.js?v=5";
+import { OutboundControllerUI } from "./outbound.js?v=5";
 
 const views = {
   home: document.getElementById("view-home"),

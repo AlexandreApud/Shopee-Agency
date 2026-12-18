@@ -4,9 +4,9 @@
  * continuous QR scanning of incoming buyer-pickup packages arriving at the agency.
  */
 
-import { api } from "./api.js?v=4";
-import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=4";
-import { CameraScanner } from "./scanner.js?v=4";
+import { api } from "./api.js?v=5";
+import { playDropoffBeep, playErrorBeep, unlockAudio } from "./audio.js?v=5";
+import { CameraScanner } from "./scanner.js?v=5";
 
 export class CollectionReceiveControllerUI {
   constructor() {

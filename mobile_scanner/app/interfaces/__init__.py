@@ -4,6 +4,7 @@ Abstract interfaces for external gateway integrations and dependency injection.
 
 from .shopee_driver import (
     DriverInboundResult,
+    DriverInboundCompleteResult,
     DriverCollectionReceiveResult,
     DriverOutboundTask,
     DriverOutboundScanResult,
@@ -13,6 +14,7 @@ from .shopee_driver import (
 
 __all__ = [
     "DriverInboundResult",
+    "DriverInboundCompleteResult",
     "DriverCollectionReceiveResult",
     "DriverOutboundTask",
     "DriverOutboundScanResult",

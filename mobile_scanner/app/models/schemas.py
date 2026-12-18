@@ -49,6 +49,8 @@ class InboundScanResponse(BaseModel):
     success: bool
     code: str
     package_kind: PackageKind
+    sender_name: Optional[str] = None
+    receive_task_id: Optional[str] = None
     requires_print: bool = False
     label: Optional[ReturnLabelData] = None
     duplicate_suppressed: bool = False
@@ -62,10 +64,20 @@ class InboundSessionSummary(BaseModel):
     """Summary of all packages collected during the current inbound receiving session."""
 
     task_active: bool
+    receive_task_id: Optional[str] = None
     total_scanned: int
     dropoff_count: int
     return_count: int
     recent_items: List[InboundScanResponse] = Field(default_factory=list)
+
+
+class InboundCompleteResponse(BaseModel):
+    """Response confirming completion of an active Shopee SPX Drop-off receive task (DRT...)."""
+
+    success: bool
+    receive_task_id: Optional[str] = None
+    completed_count: int
+    message: str
 
 
 class OutboundPackageItem(BaseModel):

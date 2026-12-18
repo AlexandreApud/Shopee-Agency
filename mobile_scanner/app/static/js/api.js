@@ -37,6 +37,10 @@ export const api = {
     return requestJson("/api/inbound/reset", { method: "POST" });
   },
 
+  completeInboundTask() {
+    return requestJson("/api/inbound/complete", { method: "POST" });
+  },
+
   submitInboundScan(code, scanFormat) {
     return requestJson("/api/inbound/scan", {
       method: "POST",

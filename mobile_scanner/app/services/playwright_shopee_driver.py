@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, TypeVar
 from app.config.settings import Settings
 from app.interfaces.shopee_driver import (
     DriverCollectionReceiveResult,
+    DriverInboundCompleteResult,
     DriverInboundResult,
     DriverOutboundCompleteResult,
     DriverOutboundPackage,
@@ -65,6 +66,8 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         self._inbound_page: Any = None
         self._collection_receive_page: Any = None
         self._outbound_page: Any = None
+        self._active_inbound_task_id: Optional[str] = None
+        self._inbound_task_order_count: int = 0
         self._active_outbound_tasks: Dict[str, DriverOutboundTask] = {}
 
     def get_driver_name(self) -> str:
@@ -369,26 +372,337 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         return None
 
     # -------------------------------------------------------------------------
-    # 1. INBOUND WORKFLOW (Drop-off & Return at /inbound-management/receive-task)
+    # DIRECT SHOPEE SPX API CLIENT (RUNS INSIDE AUTHENTICATED BROWSER ORIGIN)
     # -------------------------------------------------------------------------
-    _INBOUND_SCAN_INPUT_SELECTORS = [
-        "input[placeholder='Please Scan or Input']",
-        "input[placeholder*='Scan' i]",
-        "input[placeholder*='Tracking' i]",
-        "input[placeholder*='AWB' i]",
-        "input[placeholder*='rastreio' i]",
-        "input[placeholder*='código' i]",
-        ".ssc-dialog input[type='text']",
-        ".ssc-modal input[type='text']",
-    ]
+    def _ensure_api_host_page(self) -> Any:
+        """
+        Ensures a single lightweight authenticated page is open on `sp.spx.shopee.com.br`
+        so `window.fetch()` executes with same-origin HttpOnly cookies and CSRF headers.
+        """
+        context = self._ensure_browser_context()
+        if self._inbound_page is None or self._inbound_page.is_closed():
+            self._inbound_page = context.new_page()
+            self._inbound_page.set_default_timeout(self._settings.playwright_timeout_ms)
 
-    def ensure_inbound_task_ready(self) -> bool:
+        page = self._inbound_page
+        if "sp.spx.shopee.com.br" not in (page.url or "").lower():
+            page.goto(self._settings.shopee_inbound_url, wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(1200)
+            self._assert_not_redirected_to_login(page)
+        return page
+
+    def _spx_api_request(
+        self,
+        page: Any,
+        method: str,
+        api_path: str,
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes a direct same-origin JSON API call against `sp.spx.shopee.com.br`
+        using the browser's live authenticated cookies and CSRF token.
+        """
+        full_url = f"{self._settings.shopee_portal_base_url.rstrip('/')}{api_path}"
+        started = time.perf_counter()
+
+        result = page.evaluate(
+            """
+            async ({ url, method, payload }) => {
+                const getCookie = (name) => {
+                    const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+                    return match ? decodeURIComponent(match[1]) : '';
+                };
+                const headers = {
+                    'Accept': 'application/json, text/plain, */*',
+                };
+                const csrf = getCookie('csrftoken') || getCookie('csrf_token') || getCookie('spx_csrf_token');
+                if (csrf) {
+                    headers['x-csrftoken'] = csrf;
+                }
+                const options = {
+                    method,
+                    credentials: 'include',
+                    headers,
+                };
+                if (payload !== null && payload !== undefined && method !== 'GET') {
+                    headers['Content-Type'] = 'application/json;charset=UTF-8';
+                    options.body = JSON.stringify(payload);
+                }
+                const resp = await fetch(url, options);
+                const text = await resp.text();
+                let parsed = null;
+                try {
+                    parsed = JSON.parse(text);
+                } catch (e) {
+                    parsed = { raw_text: text.slice(0, 400) };
+                }
+                return { status: resp.status, ok: resp.ok, body: parsed };
+            }
+            """,
+            {"url": full_url, "method": method.upper(), "payload": payload},
+        )
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        body = result.get("body") if isinstance(result, dict) else {}
+        retcode = body.get("retcode") if isinstance(body, dict) else None
+        msg = body.get("message") if isinstance(body, dict) else None
+
+        record_event(
+            event_type="spx_direct_api",
+            message=f"{method.upper()} {api_path} -> HTTP {result.get('status')} retcode={retcode} ({elapsed_ms} ms)",
+            level="INFO" if (result.get("status") == 200 and retcode in (0, None)) else "WARNING",
+            details={
+                "api_path": api_path,
+                "http_status": result.get("status"),
+                "retcode": retcode,
+                "spx_message": msg,
+                "elapsed_ms": elapsed_ms,
+            },
+        )
+
+        if result.get("status") in (401, 403):
+            raise RuntimeError(
+                "Sessão Shopee SPX expirada ou sem permissão (HTTP 401/403). "
+                "Execute 'scripts/capture_shopee_session.py' no PC para renovar o login."
+            )
+
+        return body if isinstance(body, dict) else {}
+
+    def _build_operation_info(self) -> Dict[str, Any]:
+        """Builds the standard Shopee SPX operation_info metadata block from env settings."""
+        return {
+            "operation_mode": 2,
+            "operation_device": 1,
+            "operation_longitude": self._settings.agency_longitude,
+            "operation_latitude": self._settings.agency_latitude,
+        }
+
+    # -------------------------------------------------------------------------
+    # 1. INBOUND WORKFLOW (Direct Shopee SPX API: /sp-api/point/dop/receive_task/*)
+    # -------------------------------------------------------------------------
+    def ensure_inbound_task_ready(self) -> Optional[str]:
         return self._run_on_worker(self._ensure_inbound_task_ready_sync)
+
+    def _ensure_inbound_task_ready_sync(self) -> Optional[str]:
+        """
+        Ensures an active Drop-off receive task (DRT...) exists using official Shopee SPX APIs:
+        1. GET  /sp-api/point/dop/receive_task/create_check?task_type=0
+        2. POST /sp-api/point/dop/receive_task/create {"task_type": 0} (if none open)
+        """
+        page = self._ensure_api_host_page()
+
+        if self._active_inbound_task_id:
+            return self._active_inbound_task_id
+
+        # Step 1: Check whether an open receive task already exists for this operator
+        check_resp = self._spx_api_request(
+            page,
+            "GET",
+            "/sp-api/point/dop/receive_task/create_check?task_type=0",
+        )
+        if check_resp.get("retcode") != 0:
+            raise RuntimeError(
+                f"Falha ao verificar tarefa na Shopee SPX: {check_resp.get('message') or check_resp}"
+            )
+
+        check_data = check_resp.get("data") or {}
+        existed_id = str(check_data.get("existed_task_id") or "").strip()
+        if existed_id:
+            self._active_inbound_task_id = existed_id
+            record_event(
+                event_type="spx_inbound_task_reused",
+                message=f"Reutilizando tarefa de recebimento aberta na Shopee: {existed_id}",
+                details={"receive_task_id": existed_id},
+            )
+            return existed_id
+
+        # Step 2: Create a fresh Normal Drop-off receive task (task_type=0)
+        create_resp = self._spx_api_request(
+            page,
+            "POST",
+            "/sp-api/point/dop/receive_task/create",
+            payload={"task_type": 0},
+        )
+        if create_resp.get("retcode") != 0:
+            raise RuntimeError(
+                f"Falha ao criar tarefa de recebimento na Shopee SPX: {create_resp.get('message') or create_resp}"
+            )
+
+        task_id = str((create_resp.get("data") or {}).get("task_id") or "").strip()
+        if not task_id:
+            raise RuntimeError("Shopee SPX não retornou o task_id da tarefa de recebimento.")
+
+        self._active_inbound_task_id = task_id
+        self._inbound_task_order_count = 0
+        record_event(
+            event_type="spx_inbound_task_created",
+            message=f"Nova tarefa de recebimento criada na Shopee: {task_id}",
+            details={"receive_task_id": task_id},
+        )
+        return task_id
+
+    def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
+        return self._run_on_worker(lambda: self._submit_inbound_scan_sync(code, scan_format))
+
+    def _submit_inbound_scan_sync(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
+        """
+        Submits a scanned tracking code directly to Shopee SPX Drop-off Receive APIs:
+        1. POST /sp-api/point/dop/receive_task/order/add_check
+        2. POST /sp-api/point/dop/receive_task/order/add
+        """
+        normalized = code.strip().upper()
+        page = self._ensure_api_host_page()
+        task_id = self._ensure_inbound_task_ready_sync()
+        if not task_id:
+            return DriverInboundResult(
+                success=False,
+                tracking_code=normalized,
+                package_kind=PackageKind.UNKNOWN,
+                message="Não foi possível criar/obter tarefa de recebimento na Shopee SPX.",
+            )
+
+        # Step 1: Validate parcel against Shopee SPX (order/add_check)
+        check_resp = self._spx_api_request(
+            page,
+            "POST",
+            "/sp-api/point/dop/receive_task/order/add_check",
+            payload={"order_id": normalized, "receive_task_id": task_id},
+        )
+        if check_resp.get("retcode") != 0:
+            spx_err = str(check_resp.get("message") or "Pacote recusado pela Shopee").strip()
+            return DriverInboundResult(
+                success=False,
+                tracking_code=normalized,
+                package_kind=PackageKind.UNKNOWN,
+                receive_task_id=task_id,
+                message=f"Shopee SPX recusou {normalized}: {spx_err}",
+            )
+
+        check_data = check_resp.get("data") or {}
+        order_info = check_data.get("order_info") or {}
+        is_rr_check = bool(order_info.get("is_rr"))
+
+        # Step 2: Add / receive parcel into the active task (order/add)
+        add_resp = self._spx_api_request(
+            page,
+            "POST",
+            "/sp-api/point/dop/receive_task/order/add",
+            payload={
+                "order_id": normalized,
+                "receive_task_id": task_id,
+                "operation_info": self._build_operation_info(),
+            },
+        )
+        if add_resp.get("retcode") != 0:
+            spx_err = str(add_resp.get("message") or "Falha ao adicionar pacote na tarefa").strip()
+            return DriverInboundResult(
+                success=False,
+                tracking_code=normalized,
+                package_kind=PackageKind.UNKNOWN,
+                receive_task_id=task_id,
+                message=f"Erro ao receber {normalized}: {spx_err}",
+            )
+
+        add_data = add_resp.get("data") or {}
+        order_detail = add_data.get("order_detail") or {}
+        sender_name = str(order_detail.get("sender_name") or "").strip() or None
+        is_return = bool(order_detail.get("rr_flag")) or is_rr_check or (scan_format == ScanFormat.BARCODE)
+        shipment_id = str(order_detail.get("shipment_id") or normalized)
+        self._inbound_task_order_count += 1
+
+        if is_return:
+            label_bytes = build_thermal_return_label_html(tracking_code=shipment_id, raw_reference=code)
+            return DriverInboundResult(
+                success=True,
+                tracking_code=shipment_id,
+                package_kind=PackageKind.RETURN,
+                sender_name=sender_name,
+                receive_task_id=task_id,
+                requires_print=True,
+                label_bytes=label_bytes,
+                label_content_type="text/html; charset=utf-8",
+                message=f"Devolução {shipment_id} recebida na tarefa {task_id}!",
+            )
+
+        sender_suffix = f" ({sender_name})" if sender_name else ""
+        return DriverInboundResult(
+            success=True,
+            tracking_code=shipment_id,
+            package_kind=PackageKind.DROPOFF,
+            sender_name=sender_name,
+            receive_task_id=task_id,
+            requires_print=False,
+            message=f"Postagem {shipment_id} recebida{sender_suffix}!",
+        )
+
+    def complete_inbound_task(self) -> DriverInboundCompleteResult:
+        return self._run_on_worker(self._complete_inbound_task_sync)
+
+    def _complete_inbound_task_sync(self) -> DriverInboundCompleteResult:
+        """
+        Completes the active Drop-off receive task using official Shopee SPX APIs:
+        1. POST /sp-api/point/dop/receive_task/complete/range_check
+        2. POST /sp-api/point/dop/receive_task/complete
+        """
+        if not self._active_inbound_task_id:
+            return DriverInboundCompleteResult(
+                success=False,
+                receive_task_id=None,
+                completed_count=0,
+                message="Nenhuma tarefa de recebimento aberta no momento.",
+            )
+
+        task_id = self._active_inbound_task_id
+        page = self._ensure_api_host_page()
+
+        # Step 1: Range check
+        range_resp = self._spx_api_request(
+            page,
+            "POST",
+            "/sp-api/point/dop/receive_task/complete/range_check",
+            payload={"receive_task_id": task_id},
+        )
+        if range_resp.get("retcode") != 0:
+            spx_err = str(range_resp.get("message") or "Falha no range_check").strip()
+            return DriverInboundCompleteResult(
+                success=False,
+                receive_task_id=task_id,
+                completed_count=0,
+                message=f"Shopee bloqueou a conclusão de {task_id}: {spx_err}",
+            )
+
+        # Step 2: Complete task
+        comp_resp = self._spx_api_request(
+            page,
+            "POST",
+            "/sp-api/point/dop/receive_task/complete",
+            payload={
+                "esf_flag": False,
+                "receive_task_id": task_id,
+                "operation_info": self._build_operation_info(),
+            },
+        )
+        if comp_resp.get("retcode") != 0:
+            spx_err = str(comp_resp.get("message") or "Falha ao concluir tarefa").strip()
+            return DriverInboundCompleteResult(
+                success=False,
+                receive_task_id=task_id,
+                completed_count=0,
+                message=f"Erro ao concluir tarefa {task_id}: {spx_err}",
+            )
+
+        count = self._inbound_task_order_count
+        self._active_inbound_task_id = None
+        self._inbound_task_order_count = 0
+        return DriverInboundCompleteResult(
+            success=True,
+            receive_task_id=task_id,
+            completed_count=count,
+            message=f"Tarefa {task_id} concluída oficialmente na Shopee SPX ({count} pacote(s))!",
+        )
 
     def _dismiss_blocking_modals(self, page: Any) -> None:
         """
-        Dismisses transient Shopee SPX permission/announcement popups (e.g. 'Close' /
-        'Submit access request' or 'Got it') that can cover operational buttons.
+        Dismisses transient Shopee SPX permission/announcement popups (e.g. 'Close' / 'Got it').
         """
         dismiss_selectors = [
             ".ssc-dialog button:has-text('Close')",
@@ -400,236 +714,12 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         for sel in dismiss_selectors:
             try:
                 btn = page.locator(sel).first
-                if btn.is_visible(timeout=300):
-                    modal_text = ""
-                    try:
-                        modal_text = (page.locator(".ssc-dialog, .ssc-modal, [role='dialog']").first.inner_text(timeout=300) or "").strip()[:240]
-                    except Exception:
-                        pass
-                    record_event(
-                        event_type="playwright_modal_dismissed",
-                        message=f"Dismissed Shopee modal via {sel}",
-                        level="INFO",
-                        details={"url": page.url, "modal_text": modal_text},
-                    )
-                    btn.click()
-                    page.wait_for_timeout(500)
+                if btn.is_visible(timeout=250):
+                    btn.click(timeout=2000)
+                    page.wait_for_timeout(400)
                     break
             except Exception:
                 continue
-
-    def _ensure_inbound_task_ready_sync(self) -> bool:
-        context = self._ensure_browser_context()
-        if self._inbound_page is None or self._inbound_page.is_closed():
-            self._inbound_page = context.new_page()
-            self._inbound_page.set_default_timeout(self._settings.playwright_timeout_ms)
-
-        page = self._inbound_page
-        # Fast path: if we are already on the Drop-off Receive workspace with a scan input ready, reuse immediately!
-        if "spx.shopee.com.br" in (page.url or "").lower():
-            existing_input = self._find_action_input(page, self._INBOUND_SCAN_INPUT_SELECTORS, timeout_ms=0)
-            if existing_input is not None:
-                return True
-
-        target_url = self._settings.shopee_inbound_url
-        if self._settings.shopee_inbound_task_path not in (page.url or ""):
-            page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
-            page.wait_for_timeout(2000)
-            self._assert_not_redirected_to_login(page)
-
-        self._dismiss_blocking_modals(page)
-
-        # Wait explicitly for the React SPA to render "Drop-off Receive" before clicking
-        try:
-            page.locator("button:has-text('Drop-off Receive'), button:has-text('Receber Postagem')").first.wait_for(
-                state="visible", timeout=6000
-            )
-        except Exception:
-            self._dismiss_blocking_modals(page)
-
-        # Calibrated exact button from dom_snapshot.json: "Drop-off Receive"
-        receive_btn_selectors = [
-            "button:has-text('Drop-off Receive')",
-            "button:has-text('Receber Postagem')",
-            "button:has-text('Receber postagem')",
-        ]
-        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=3000)
-        self._inbound_page = next_page
-        if clicked:
-            # Check if clicking "Drop-off Receive" revealed a dropdown menu / popover / sub-link
-            menu_items = []
-            try:
-                menu_items = self._inbound_page.eval_on_selector_all(
-                    "[role='menuitem'], .ssc-dropdown-item, .ssc-menu-item, .ssc-popover a, .ssc-popover li, .ssc-dialog button",
-                    "els => els.filter(e => e.offsetParent !== null).map(e => ({text: (e.innerText || '').trim(), href: e.getAttribute('href') || ''})).filter(x => x.text).slice(0, 15)",
-                )
-            except Exception:
-                pass
-
-            visible_inputs = []
-            try:
-                visible_inputs = self._inbound_page.eval_on_selector_all(
-                    "input, textarea",
-                    "els => els.filter(e => e.offsetParent !== null).map(e => ({type: e.type, placeholder: e.placeholder || ''})).slice(0, 12)",
-                )
-            except Exception:
-                pass
-
-            record_event(
-                event_type="playwright_inbound_ready",
-                message=f"Clicked Drop-off Receive; active URL: {self._inbound_page.url}",
-                details={
-                    "url": self._inbound_page.url,
-                    "menu_items": menu_items,
-                    "visible_inputs": visible_inputs,
-                },
-            )
-        else:
-            self._save_diagnostic_screenshot(self._inbound_page, "dropoff_receive_btn_not_clicked")
-        return True
-
-    def submit_inbound_scan(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
-        return self._run_on_worker(lambda: self._submit_inbound_scan_sync(code, scan_format))
-
-    def _submit_inbound_scan_sync(self, code: str, scan_format: ScanFormat) -> DriverInboundResult:
-        normalized = code.strip().upper()
-        self._ensure_inbound_task_ready_sync()
-        page = self._inbound_page
-        self._assert_not_redirected_to_login(page)
-
-        scan_input = self._find_action_input(
-            page,
-            self._INBOUND_SCAN_INPUT_SELECTORS + ["input[placeholder='Please Input']"],
-            timeout_ms=2500,
-        )
-        if scan_input is None:
-            diag = self._save_diagnostic_screenshot(page, "inbound_input_not_found")
-            return DriverInboundResult(
-                success=False,
-                tracking_code=normalized,
-                package_kind=PackageKind.UNKNOWN,
-                message=(
-                    "Campo de leitura não encontrado após clicar em 'Drop-off Receive'. "
-                    f"Diagnóstico salvo em: {diag.name if diag else 'N/A'}"
-                ),
-            )
-
-        captured_pdf_bytes: Optional[bytes] = None
-        captured_pdf_type = "application/pdf"
-        popup_pages: List[Any] = []
-        api_events: List[Dict[str, Any]] = []
-
-        def _on_popup(popup_page: Any) -> None:
-            popup_pages.append(popup_page)
-
-        def _on_response(response: Any) -> None:
-            nonlocal captured_pdf_bytes, captured_pdf_type
-            try:
-                r_url = response.url
-                ctype = (response.headers.get("content-type") or "").lower()
-                if "application/pdf" in ctype:
-                    captured_pdf_bytes = response.body()
-                    captured_pdf_type = "application/pdf"
-                    return
-                if self._is_operational_spx_api(r_url) and "application/json" in ctype:
-                    payload = response.json()
-                    api_events.append({"url": r_url.split("?")[0], "status": response.status, "json": payload})
-            except Exception:
-                pass
-
-        page.on("popup", _on_popup)
-        page.on("response", _on_response)
-        try:
-            scan_input.click()
-            scan_input.fill("")
-            scan_input.fill(normalized)
-            scan_input.press("Enter")
-            page.wait_for_timeout(1200)
-        finally:
-            page.remove_listener("popup", _on_popup)
-            page.remove_listener("response", _on_response)
-
-        if api_events:
-            record_event(
-                event_type="spx_inbound_api_trace",
-                message=f"Captured {len(api_events)} SPX API response(s) for {normalized}",
-                details={"code": normalized, "responses": api_events[:5]},
-            )
-
-        api_ok, api_msg, _api_data = self._extract_spx_api_feedback(api_events)
-        if api_ok is False:
-            return DriverInboundResult(
-                success=False,
-                tracking_code=normalized,
-                package_kind=PackageKind.UNKNOWN,
-                message=f"Shopee SPX recusou {normalized}: {api_msg or 'Erro na API'}",
-            )
-
-        toast_err = self._extract_visible_error_toast(page)
-        if toast_err:
-            return DriverInboundResult(
-                success=False,
-                tracking_code=normalized,
-                package_kind=PackageKind.UNKNOWN,
-                message=f"Shopee SPX recusou {normalized}: {toast_err}",
-            )
-
-        is_return_detected = (
-            scan_format == ScanFormat.BARCODE
-            or captured_pdf_bytes is not None
-            or len(popup_pages) > 0
-            or self._has_visible_print_prompt(page)
-        )
-
-        label_bytes = captured_pdf_bytes
-        label_content_type = captured_pdf_type
-        if label_bytes is None and popup_pages:
-            try:
-                popup_page = popup_pages[0]
-                popup_page.wait_for_load_state("domcontentloaded", timeout=4000)
-                label_bytes = popup_page.content().encode("utf-8")
-                label_content_type = "text/html; charset=utf-8"
-                popup_page.close()
-            except Exception:
-                pass
-
-        if is_return_detected:
-            if label_bytes is None:
-                label_bytes = build_thermal_return_label_html(tracking_code=normalized, raw_reference=code)
-                label_content_type = "text/html; charset=utf-8"
-
-            return DriverInboundResult(
-                success=True,
-                tracking_code=normalized,
-                package_kind=PackageKind.RETURN,
-                requires_print=True,
-                label_bytes=label_bytes,
-                label_content_type=label_content_type,
-                message=f"Devolução {normalized} bipada no SPX! Etiqueta pronta.",
-            )
-
-        return DriverInboundResult(
-            success=True,
-            tracking_code=normalized,
-            package_kind=PackageKind.DROPOFF,
-            requires_print=False,
-            message=f"Postagem {normalized} recebida com sucesso no Shopee SPX.",
-        )
-
-    @staticmethod
-    def _has_visible_print_prompt(page: Any) -> bool:
-        """Checks if Shopee SPX displayed a return/print label button or modal."""
-        print_selectors = [
-            "button:has-text('Print')",
-            "button:has-text('Imprimir')",
-        ]
-        for sel in print_selectors:
-            try:
-                if page.locator(sel).first.is_visible(timeout=200):
-                    return True
-            except Exception:
-                continue
-        return False
 
     # -------------------------------------------------------------------------
     # 2. SELF-COLLECTION RECEIVE (/inbound-management/self-collection-receive-new)

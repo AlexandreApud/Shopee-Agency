@@ -58,6 +58,8 @@ def test_system_controller_records_safari_client_log_and_tails(tmp_path: Path):
         shopee_session_state_path=tmp_path / "session.json",
         shopee_diagnostics_dir=tmp_path / "diag",
         scan_debounce_seconds=1.0,
+        agency_latitude=0.0,
+        agency_longitude=0.0,
         print_queue_dir=tmp_path / "print_queue",
         auto_print_returns=False,
         printer_name="",
