@@ -50,4 +50,12 @@ def build_inbound_router(controller: InboundController) -> APIRouter:
             raise HTTPException(status_code=404, detail="Etiqueta de devolução não encontrada ou expirada.")
         return Response(content=stored.content, media_type=stored.content_type)
 
+    @router.post("/labels/{label_id}/print")
+    def print_return_label_on_pc(label_id: str) -> dict:
+        """Dispatches a stored return label to the host USB thermal print queue."""
+        result = controller.enqueue_label_print(label_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Etiqueta não encontrada ou fila de impressão indisponível.")
+        return result
+
     return router

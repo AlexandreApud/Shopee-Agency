@@ -44,6 +44,12 @@ export const api = {
     });
   },
 
+  printLabelOnPc(labelId) {
+    return requestJson(`/api/inbound/labels/${encodeURIComponent(labelId)}/print`, {
+      method: "POST",
+    });
+  },
+
   lookupOutboundPickupCode(pickupCode) {
     return requestJson("/api/outbound/lookup", {
       method: "POST",

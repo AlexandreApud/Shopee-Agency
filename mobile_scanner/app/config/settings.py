@@ -47,6 +47,9 @@ class Settings:
     shopee_diagnostics_dir: Path
 
     scan_debounce_seconds: float
+    print_queue_dir: Path
+    auto_print_returns: bool
+    printer_name: str
 
     ssl_enabled: bool
     ssl_cert_path: Path
@@ -82,6 +85,7 @@ def get_settings() -> Settings:
     default_cert_path = base_dir / "certs" / "server.crt"
     default_key_path = base_dir / "certs" / "server.key"
     default_log_dir = base_dir / "logs"
+    default_print_queue_dir = base_dir / "print_queue"
 
     return Settings(
         app_host=os.environ.get("APP_HOST", "0.0.0.0"),
@@ -101,6 +105,9 @@ def get_settings() -> Settings:
         shopee_session_state_path=Path(os.environ.get("SHOPEE_SESSION_STATE_PATH", str(default_session_path))),
         shopee_diagnostics_dir=Path(os.environ.get("SHOPEE_DIAGNOSTICS_DIR", str(default_diag_dir))),
         scan_debounce_seconds=float(os.environ.get("SCAN_DEBOUNCE_SECONDS", "2.5")),
+        print_queue_dir=Path(os.environ.get("PRINT_QUEUE_DIR", str(default_print_queue_dir))),
+        auto_print_returns=_parse_bool(os.environ.get("AUTO_PRINT_RETURNS"), default=True),
+        printer_name=os.environ.get("PRINTER_NAME", "").strip(),
         ssl_enabled=_parse_bool(os.environ.get("SSL_ENABLED"), default=True),
         ssl_cert_path=Path(os.environ.get("SSL_CERT_PATH", str(default_cert_path))),
         ssl_key_path=Path(os.environ.get("SSL_KEY_PATH", str(default_key_path))),

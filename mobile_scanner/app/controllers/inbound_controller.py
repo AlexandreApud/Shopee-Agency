@@ -39,3 +39,15 @@ class InboundController:
     def get_label(self, label_id: str) -> Optional[StoredLabel]:
         """Fetches stored printable return label payload by ID."""
         return self._service.get_return_label(label_id)
+
+    def enqueue_label_print(self, label_id: str) -> Optional[dict]:
+        """Enqueues a return label to print on the Windows host USB thermal printer."""
+        job = self._service.enqueue_label_for_pc_print(label_id)
+        if job is None:
+            return None
+        return {
+            "queued": True,
+            "job_id": job.job_id,
+            "tracking_code": job.tracking_code,
+            "printer_name": job.printer_name or "default",
+        }

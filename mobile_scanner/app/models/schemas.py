@@ -32,6 +32,8 @@ class ReturnLabelData(BaseModel):
     label_url: str = Field(..., description="Relative endpoint URL to open/print the label")
     content_type: str = Field(default="text/html", description="MIME type of the label (application/pdf or text/html)")
     raw_reference: Optional[str] = Field(default=None, description="Original return barcode scanned")
+    queued_for_pc_print: bool = Field(default=False, description="True if automatically queued for USB host printer")
+    print_job_id: Optional[str] = Field(default=None, description="Queued print job ID for host bridge")
 
 
 class InboundScanRequest(BaseModel):

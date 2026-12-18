@@ -17,7 +17,7 @@ from app.controllers import InboundController, OutboundController, SystemControl
 from app.interfaces.shopee_driver import IShopeeGateway
 from app.middleware import RequestLoggingMiddleware
 from app.routes import build_inbound_router, build_outbound_router, build_system_router
-from app.services import InboundService, OutboundService, create_shopee_gateway
+from app.services import InboundService, OutboundService, PrintQueueService, create_shopee_gateway
 from app.utils.label_store import LabelStore
 from app.utils.logging_setup import configure_logging, record_event
 
@@ -45,10 +45,16 @@ def create_app(
     )
 
     label_store = LabelStore(max_items=200)
+    print_queue = PrintQueueService(
+        queue_dir=resolved_settings.print_queue_dir,
+        default_printer_name=resolved_settings.printer_name,
+    )
     inbound_service = InboundService(
         gateway=resolved_gateway,
         label_store=label_store,
         debounce_seconds=resolved_settings.scan_debounce_seconds,
+        print_queue=print_queue,
+        auto_print_returns=resolved_settings.auto_print_returns,
     )
     outbound_service = OutboundService(gateway=resolved_gateway)
 

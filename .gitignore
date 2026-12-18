@@ -49,3 +49,4 @@ mobile_scanner/.env
 mobile_scanner/certs/
 mobile_scanner/session/
 mobile_scanner/logs/
+mobile_scanner/print_queue/

@@ -13,6 +13,7 @@ services:
       - ./session:/app/session
       - ./certs:/app/certs
       - ./logs:/app/logs
+      - ./print_queue:/app/print_queue
     logging:
       driver: "json-file"
       options:

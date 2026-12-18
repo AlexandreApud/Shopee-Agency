@@ -17,6 +17,7 @@ from app.models.schemas import (
     PackageKind,
     ReturnLabelData,
 )
+from app.services.print_queue_service import PrintQueueService, QueuedPrintJob
 from app.utils.label_store import LabelStore, StoredLabel
 from app.utils.logging_setup import record_event
 
@@ -31,10 +32,14 @@ class InboundService:
         gateway: IShopeeGateway,
         label_store: LabelStore,
         debounce_seconds: float = 2.5,
+        print_queue: Optional[PrintQueueService] = None,
+        auto_print_returns: bool = False,
     ) -> None:
         self._gateway = gateway
         self._label_store = label_store
         self._debounce_seconds = max(0.0, debounce_seconds)
+        self._print_queue = print_queue
+        self._auto_print_returns = auto_print_returns
         self._lock = threading.Lock()
         self._task_active = False
         self._recent_scans: Dict[str, float] = {}
@@ -100,12 +105,22 @@ class InboundService:
                 content=driver_result.label_bytes,
                 content_type=driver_result.label_content_type,
             )
+            queued_job: Optional[QueuedPrintJob] = None
+            if self._auto_print_returns and self._print_queue is not None:
+                queued_job = self._print_queue.enqueue_label(
+                    tracking_code=stored.tracking_code,
+                    content=stored.content,
+                    content_type=stored.content_type,
+                )
+
             label_payload = ReturnLabelData(
                 tracking_code=stored.tracking_code,
                 label_id=stored.label_id,
                 label_url=f"/api/inbound/labels/{stored.label_id}",
                 content_type=stored.content_type,
                 raw_reference=request.code,
+                queued_for_pc_print=queued_job is not None,
+                print_job_id=queued_job.job_id if queued_job else None,
             )
 
         with self._lock:
@@ -152,6 +167,19 @@ class InboundService:
     def get_return_label(self, label_id: str) -> Optional[StoredLabel]:
         """Retrieves a printable return label from the in-memory label store."""
         return self._label_store.get(label_id)
+
+    def enqueue_label_for_pc_print(self, label_id: str) -> Optional[QueuedPrintJob]:
+        """Explicitly sends a stored return label to the host USB thermal print queue."""
+        if self._print_queue is None:
+            return None
+        stored = self._label_store.get(label_id)
+        if stored is None:
+            return None
+        return self._print_queue.enqueue_label(
+            tracking_code=stored.tracking_code,
+            content=stored.content,
+            content_type=stored.content_type,
+        )
 
     def _count_returns_locked(self) -> int:
         return sum(1 for item in self._history if item.package_kind == PackageKind.RETURN)

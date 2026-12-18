@@ -14,6 +14,7 @@ export class InboundControllerUI {
     this.lastLocalCode = "";
     this.lastLocalTime = 0;
     this.activeLabelUrl = null;
+    this.activeLabelId = null;
 
     this.totalEl = document.getElementById("inbound-total-count");
     this.dropoffEl = document.getElementById("inbound-dropoff-count");
@@ -28,9 +29,10 @@ export class InboundControllerUI {
     // Return print popup elements
     this.modalEl = document.getElementById("print-modal");
     this.modalTrackingEl = document.getElementById("print-modal-tracking");
+    this.modalStatusEl = document.getElementById("print-modal-status");
     this.modalFrameEl = document.getElementById("print-label-frame");
+    this.modalPrintPcBtn = document.getElementById("btn-modal-print-pc");
     this.modalPrintBtn = document.getElementById("btn-modal-print");
-    this.modalOpenTabBtn = document.getElementById("btn-modal-open-tab");
     this.modalContinueBtn = document.getElementById("btn-modal-continue");
     this.modalCloseXBtn = document.getElementById("btn-modal-close-x");
 
@@ -71,6 +73,25 @@ export class InboundControllerUI {
     this.modalContinueBtn.addEventListener("click", closeModal);
     this.modalCloseXBtn.addEventListener("click", closeModal);
 
+    this.modalPrintPcBtn.addEventListener("click", async () => {
+      if (!this.activeLabelId) return;
+      this.modalPrintPcBtn.disabled = true;
+      this.modalPrintPcBtn.textContent = "Enviando para térmica do PC...";
+      try {
+        const res = await api.printLabelOnPc(this.activeLabelId);
+        this.modalStatusEl.textContent = `✅ Enviado para impressora USB do PC (Job: ${res.job_id})`;
+        this.modalStatusEl.classList.remove("hidden");
+        api.sendClientLog("INFO", "return_label_pc_print_sent", "Sent return label to PC USB printer", res);
+      } catch (err) {
+        this.modalStatusEl.textContent = `❌ Falha ao enviar para PC: ${err.message}`;
+        this.modalStatusEl.classList.remove("hidden");
+        api.sendClientLog("ERROR", "return_label_pc_print_error", err.message, { label_id: this.activeLabelId });
+      } finally {
+        this.modalPrintPcBtn.disabled = false;
+        this.modalPrintPcBtn.textContent = "🖨️ Reimprimir na Térmica do PC (USB)";
+      }
+    });
+
     this.modalPrintBtn.addEventListener("click", () => {
       if (!this.activeLabelUrl) return;
       api.sendClientLog("INFO", "return_label_print_clicked", "Operator clicked Print Return Label", {
@@ -87,12 +108,6 @@ export class InboundControllerUI {
         // Fallback: open in new Safari tab for AirPrint
       }
       window.open(this.activeLabelUrl, "_blank");
-    });
-
-    this.modalOpenTabBtn.addEventListener("click", () => {
-      if (this.activeLabelUrl) {
-        window.open(this.activeLabelUrl, "_blank");
-      }
     });
   }
 
@@ -155,7 +170,12 @@ export class InboundControllerUI {
       if (result.requires_print && result.label) {
         playReturnAlertBeep();
         this.showFeedback(result.message, "return");
-        this.openPrintModal(result.code, result.label.label_url);
+        this.openPrintModal(
+          result.code,
+          result.label.label_id,
+          result.label.label_url,
+          result.label.queued_for_pc_print
+        );
       } else {
         playDropoffBeep();
         this.showFeedback(`✅ ${result.message}`, "success");
@@ -171,10 +191,19 @@ export class InboundControllerUI {
     }
   }
 
-  openPrintModal(trackingCode, labelUrl) {
+  openPrintModal(trackingCode, labelId, labelUrl, autoQueued = false) {
     this.scanner.pause();
+    this.activeLabelId = labelId;
     this.activeLabelUrl = labelUrl;
     this.modalTrackingEl.textContent = `Código de Devolução: ${trackingCode}`;
+    if (autoQueued) {
+      this.modalStatusEl.textContent = "✅ Já enviado automaticamente para a impressora USB do PC!";
+      this.modalStatusEl.classList.remove("hidden");
+      this.modalPrintPcBtn.textContent = "🖨️ Reimprimir na Térmica do PC (USB)";
+    } else {
+      this.modalStatusEl.classList.add("hidden");
+      this.modalPrintPcBtn.textContent = "🖨️ Imprimir na Térmica do PC (USB)";
+    }
     this.modalFrameEl.src = labelUrl;
     this.modalEl.classList.remove("hidden");
   }
@@ -183,6 +212,7 @@ export class InboundControllerUI {
     this.modalEl.classList.add("hidden");
     this.modalFrameEl.src = "about:blank";
     this.activeLabelUrl = null;
+    this.activeLabelId = null;
     this.scanner.resume();
   }
 
@@ -210,7 +240,7 @@ export class InboundControllerUI {
           : '<span class="pill pill-green">POSTAGEM</span>';
         const reprintBtn =
           isReturn && item.label
-            ? `<button class="btn-ghost btn-reprint" data-code="${item.code}" data-url="${item.label.label_url}" type="button">🖨️</button>`
+            ? `<button class="btn-ghost btn-reprint" data-code="${item.code}" data-id="${item.label.label_id}" data-url="${item.label.label_url}" type="button">🖨️</button>`
             : "";
         return `
           <li class="scan-item">
@@ -226,7 +256,7 @@ export class InboundControllerUI {
 
     this.historyEl.querySelectorAll(".btn-reprint").forEach((btn) => {
       btn.addEventListener("click", () => {
-        this.openPrintModal(btn.dataset.code, btn.dataset.url);
+        this.openPrintModal(btn.dataset.code, btn.dataset.id, btn.dataset.url, false);
       });
     });
   }

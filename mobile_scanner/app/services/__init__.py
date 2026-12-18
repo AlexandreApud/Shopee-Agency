@@ -8,6 +8,7 @@ from .inbound_service import InboundService
 from .outbound_service import OutboundService
 from .mock_shopee_driver import MockShopeeGateway
 from .playwright_shopee_driver import PlaywrightShopeeGateway
+from .print_queue_service import PrintQueueService, QueuedPrintJob
 
 
 def create_shopee_gateway(settings: Settings) -> IShopeeGateway:
@@ -25,5 +26,7 @@ __all__ = [
     "OutboundService",
     "MockShopeeGateway",
     "PlaywrightShopeeGateway",
+    "PrintQueueService",
+    "QueuedPrintJob",
     "create_shopee_gateway",
 ]
