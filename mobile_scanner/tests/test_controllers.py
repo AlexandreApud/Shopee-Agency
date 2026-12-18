@@ -18,6 +18,7 @@ def _build_test_settings(tmp_path: Path) -> Settings:
         app_port=8443,
         app_env="test",
         log_level="INFO",
+        log_dir=tmp_path / "logs",
         shopee_driver_mode="mock",
         shopee_portal_base_url="https://sp.spx.shopee.com.br",
         shopee_login_path="/login",
@@ -76,6 +77,8 @@ def test_fastapi_factory_registers_expected_routes(tmp_path: Path):
 
     assert "/api/system/status" in paths
     assert "/api/system/ca-cert" in paths
+    assert "/api/system/client-log" in paths
+    assert "/api/system/logs" in paths
     assert "/api/inbound/start" in paths
     assert "/api/inbound/scan" in paths
     assert "/api/inbound/summary" in paths

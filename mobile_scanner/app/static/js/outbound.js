@@ -141,6 +141,7 @@ export class OutboundControllerUI {
     } catch (err) {
       this.cameraBtn.textContent = "Ativar Câmera QR";
       this.showFeedback(`Câmera indisponível: ${err.message}`, "error");
+      api.sendClientLog("ERROR", "outbound_camera_error", err.message, { view: "outbound" });
     }
   }
 

@@ -33,6 +33,7 @@ class Settings:
     app_port: int
     app_env: str
     log_level: str
+    log_dir: Path
 
     shopee_driver_mode: str
     shopee_portal_base_url: str
@@ -80,12 +81,14 @@ def get_settings() -> Settings:
     default_diag_dir = base_dir / "session" / "diagnostics"
     default_cert_path = base_dir / "certs" / "server.crt"
     default_key_path = base_dir / "certs" / "server.key"
+    default_log_dir = base_dir / "logs"
 
     return Settings(
         app_host=os.environ.get("APP_HOST", "0.0.0.0"),
         app_port=int(os.environ.get("APP_PORT", "8443")),
         app_env=os.environ.get("APP_ENV", "development"),
         log_level=os.environ.get("APP_LOG_LEVEL", "INFO"),
+        log_dir=Path(os.environ.get("APP_LOG_DIR", str(default_log_dir))),
         shopee_driver_mode=os.environ.get("SHOPEE_DRIVER_MODE", "mock").strip().lower(),
         shopee_portal_base_url=os.environ.get("SHOPEE_PORTAL_BASE_URL", "https://sp.spx.shopee.com.br"),
         shopee_login_path=os.environ.get("SHOPEE_LOGIN_PATH", "/login"),

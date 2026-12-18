@@ -15,9 +15,11 @@ from fastapi.staticfiles import StaticFiles
 from app.config.settings import Settings, get_settings
 from app.controllers import InboundController, OutboundController, SystemController
 from app.interfaces.shopee_driver import IShopeeGateway
+from app.middleware import RequestLoggingMiddleware
 from app.routes import build_inbound_router, build_outbound_router, build_system_router
 from app.services import InboundService, OutboundService, create_shopee_gateway
 from app.utils.label_store import LabelStore
+from app.utils.logging_setup import configure_logging, record_event
 
 
 def create_app(
@@ -29,7 +31,18 @@ def create_app(
     Supports injecting custom Settings and IShopeeGateway instances for automated testing.
     """
     resolved_settings = settings or get_settings()
+    configure_logging(log_dir=resolved_settings.log_dir, log_level=resolved_settings.log_level)
     resolved_gateway = gateway or create_shopee_gateway(resolved_settings)
+
+    record_event(
+        event_type="app_startup",
+        message="Shopee SPX Mobile Scanner initialized.",
+        details={
+            "driver_mode": resolved_gateway.get_driver_name(),
+            "ssl_enabled": resolved_settings.ssl_enabled,
+            "port": resolved_settings.app_port,
+        },
+    )
 
     label_store = LabelStore(max_items=200)
     inbound_service = InboundService(
@@ -54,6 +67,8 @@ def create_app(
         version="1.0.0",
         lifespan=lifespan,
     )
+
+    app.add_middleware(RequestLoggingMiddleware)
 
     app.include_router(build_system_router(system_controller))
     app.include_router(build_inbound_router(inbound_controller))

@@ -4,7 +4,8 @@ Controller exposing system health, LAN URL discovery, and Shopee gateway status.
 
 from app.config.settings import Settings
 from app.interfaces.shopee_driver import IShopeeGateway
-from app.models.schemas import SystemStatusResponse
+from app.models.schemas import ClientLogRequest, SystemLogsResponse, SystemStatusResponse
+from app.utils.logging_setup import read_recent_logs, record_event
 from app.utils.network_utils import detect_lan_ip
 
 
@@ -48,3 +49,24 @@ class SystemController:
         if ca_path.exists():
             return ca_path.read_bytes()
         return None
+
+    def record_client_log(self, payload: ClientLogRequest, client_ip: str = "unknown") -> dict:
+        """Persists a frontend Safari event or error into the Docker log stream and files."""
+        details = dict(payload.details or {})
+        details["client_ip"] = client_ip
+        return record_event(
+            event_type=payload.event_type,
+            message=payload.message,
+            level=payload.level,
+            details=details,
+            log_dir=self._settings.log_dir,
+        )
+
+    def get_recent_logs(self, lines: int = 100) -> SystemLogsResponse:
+        """Returns the trailing lines of the rotating scanner.log file."""
+        recent = read_recent_logs(log_dir=self._settings.log_dir, max_lines=lines)
+        return SystemLogsResponse(
+            log_dir=str(self._settings.log_dir),
+            line_count=len(recent),
+            lines=recent,
+        )

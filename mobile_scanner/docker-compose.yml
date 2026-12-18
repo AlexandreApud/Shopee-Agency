@@ -12,4 +12,10 @@ services:
     volumes:
       - ./session:/app/session
       - ./certs:/app/certs
+      - ./logs:/app/logs
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
     shm_size: "1gb"

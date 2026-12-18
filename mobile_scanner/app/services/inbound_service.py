@@ -18,6 +18,7 @@ from app.models.schemas import (
     ReturnLabelData,
 )
 from app.utils.label_store import LabelStore, StoredLabel
+from app.utils.logging_setup import record_event
 
 
 class InboundService:
@@ -73,7 +74,24 @@ class InboundService:
             self._recent_scans[normalized_code] = now_monotonic
 
         # Submit to underlying Shopee gateway (outside lock to avoid blocking status reads)
+        gateway_start = time.perf_counter()
         driver_result = self._gateway.submit_inbound_scan(normalized_code, request.scan_format)
+        gateway_ms = round((time.perf_counter() - gateway_start) * 1000.0, 2)
+
+        record_event(
+            event_type="inbound_scan",
+            message=driver_result.message,
+            level="INFO" if driver_result.success else "ERROR",
+            details={
+                "code": normalized_code,
+                "scan_format": request.scan_format.value,
+                "package_kind": driver_result.package_kind.value,
+                "requires_print": driver_result.requires_print,
+                "success": driver_result.success,
+                "gateway_ms": gateway_ms,
+                "driver": self._gateway.get_driver_name(),
+            },
+        )
 
         label_payload: Optional[ReturnLabelData] = None
         if driver_result.success and driver_result.requires_print and driver_result.label_bytes:

@@ -17,6 +17,8 @@ from .schemas import (
     OutboundCompleteRequest,
     OutboundCompleteResponse,
     SystemStatusResponse,
+    ClientLogRequest,
+    SystemLogsResponse,
 )
 
 __all__ = [
@@ -34,4 +36,6 @@ __all__ = [
     "OutboundCompleteRequest",
     "OutboundCompleteResponse",
     "SystemStatusResponse",
+    "ClientLogRequest",
+    "SystemLogsResponse",
 ]

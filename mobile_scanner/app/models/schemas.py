@@ -140,3 +140,20 @@ class SystemStatusResponse(BaseModel):
     inbound_url: str
     outbound_url: str
     message: str
+
+
+class ClientLogRequest(BaseModel):
+    """Telemetry or error report sent from the iPhone Safari frontend to Docker logs."""
+
+    level: str = Field(default="INFO", description="Severity: INFO, WARNING, or ERROR")
+    event_type: str = Field(default="safari_client", max_length=64)
+    message: str = Field(..., min_length=1, max_length=1000)
+    details: Optional[dict] = Field(default=None)
+
+
+class SystemLogsResponse(BaseModel):
+    """Recent log tail returned by GET /api/system/logs."""
+
+    log_dir: str
+    line_count: int
+    lines: List[str] = Field(default_factory=list)

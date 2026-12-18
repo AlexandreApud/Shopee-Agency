@@ -73,6 +73,9 @@ export class InboundControllerUI {
 
     this.modalPrintBtn.addEventListener("click", () => {
       if (!this.activeLabelUrl) return;
+      api.sendClientLog("INFO", "return_label_print_clicked", "Operator clicked Print Return Label", {
+        label_url: this.activeLabelUrl,
+      });
       try {
         const frameWin = this.modalFrameEl.contentWindow;
         if (frameWin) {
@@ -116,6 +119,7 @@ export class InboundControllerUI {
     } catch (err) {
       this.cameraBtn.textContent = "Ativar Câmera";
       this.showFeedback(`Câmera indisponível: ${err.message}`, "error");
+      api.sendClientLog("ERROR", "inbound_camera_error", err.message, { view: "inbound" });
     }
   }
 

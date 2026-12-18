@@ -59,6 +59,7 @@ $envContent | Set-Content $EnvFile
 # Ensure mount directories exist on host
 New-Item -ItemType Directory -Force -Path (Join-Path $ProjectRoot "session") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $ProjectRoot "certs") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $ProjectRoot "logs") | Out-Null
 
 Write-Host "[1/3] Building Docker image 'spx-mobile-scanner'..." -ForegroundColor Yellow
 docker build -t spx-mobile-scanner .
@@ -73,11 +74,15 @@ Write-Host "[3/3] Starting container on port 8443 (HTTPS iOS-compliant)..." -For
 docker run -d `
     --name spx-mobile-scanner `
     --restart unless-stopped `
+    --log-driver json-file `
+    --log-opt max-size=10m `
+    --log-opt max-file=5 `
     --shm-size=1g `
     --env-file "$EnvFile" `
     -p 8443:8443 `
     -v "${ProjectRoot}\session:/app/session" `
     -v "${ProjectRoot}\certs:/app/certs" `
+    -v "${ProjectRoot}\logs:/app/logs" `
     spx-mobile-scanner
 
 Write-Host ""

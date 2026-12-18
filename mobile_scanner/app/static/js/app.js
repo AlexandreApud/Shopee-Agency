@@ -87,3 +87,24 @@ function bindNavigation() {
 
 bindNavigation();
 refreshSystemStatus();
+
+// Forward uncaught iOS Safari errors and promise rejections to Docker logs
+window.addEventListener("error", (event) => {
+  api.sendClientLog("ERROR", "safari_js_error", event.message || "Uncaught JS error", {
+    filename: event.filename,
+    lineno: event.lineno,
+    colno: event.colno,
+    userAgent: navigator.userAgent,
+  });
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  api.sendClientLog("ERROR", "safari_promise_rejection", String(event.reason || "Unhandled rejection"), {
+    userAgent: navigator.userAgent,
+  });
+});
+
+api.sendClientLog("INFO", "safari_session_open", "iPhone Safari connected to scanner UI", {
+  url: window.location.href,
+  userAgent: navigator.userAgent,
+});

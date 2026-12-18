@@ -64,4 +64,17 @@ export const api = {
       body: JSON.stringify({ task_id: taskId }),
     });
   },
+
+  sendClientLog(level, eventType, message, details = {}) {
+    return fetch("/api/system/client-log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        level,
+        event_type: eventType,
+        message: String(message || ""),
+        details,
+      }),
+    }).catch(() => {});
+  },
 };

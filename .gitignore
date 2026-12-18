@@ -48,3 +48,4 @@ output/
 mobile_scanner/.env
 mobile_scanner/certs/
 mobile_scanner/session/
+mobile_scanner/logs/

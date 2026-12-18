@@ -7,6 +7,7 @@ Orchestrates the 3-step Shopee SPX workflow:
 """
 
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Dict, List
 
@@ -20,6 +21,7 @@ from app.models.schemas import (
     OutboundScanRequest,
     OutboundScanResponse,
 )
+from app.utils.logging_setup import record_event
 
 
 class OutboundService:
@@ -38,7 +40,23 @@ class OutboundService:
         and returning recipient details along with expected packages.
         """
         cleaned_code = request.pickup_code.strip().upper()
+        started = time.perf_counter()
         driver_task = self._gateway.create_outbound_task(cleaned_code)
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+
+        record_event(
+            event_type="outbound_lookup",
+            message=driver_task.message,
+            level="INFO" if driver_task.success else "WARNING",
+            details={
+                "pickup_code": cleaned_code,
+                "task_id": driver_task.task_id,
+                "recipient": driver_task.recipient_name,
+                "package_count": len(driver_task.packages),
+                "success": driver_task.success,
+                "gateway_ms": elapsed_ms,
+            },
+        )
 
         packages: List[OutboundPackageItem] = [
             OutboundPackageItem(
@@ -103,7 +121,20 @@ class OutboundService:
                         message=f"Pacote {item.tracking_code} já foi conferido nesta retirada.",
                     )
 
+        started = time.perf_counter()
         driver_result = self._gateway.scan_outbound_package(task.task_id, normalized_tracking)
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        record_event(
+            event_type="outbound_scan",
+            message=driver_result.message,
+            level="INFO" if driver_result.success else "WARNING",
+            details={
+                "task_id": task.task_id,
+                "tracking_code": normalized_tracking,
+                "success": driver_result.success,
+                "gateway_ms": elapsed_ms,
+            },
+        )
         now_utc = datetime.now(timezone.utc)
 
         with self._lock:
@@ -152,7 +183,20 @@ class OutboundService:
                 message="Escaneie o QR Code do pacote antes de clicar em Concluir.",
             )
 
+        started = time.perf_counter()
         driver_result = self._gateway.complete_outbound_task(task.task_id)
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        record_event(
+            event_type="outbound_complete",
+            message=driver_result.message,
+            level="INFO" if driver_result.success else "ERROR",
+            details={
+                "task_id": task.task_id,
+                "completed_count": driver_result.completed_count,
+                "success": driver_result.success,
+                "gateway_ms": elapsed_ms,
+            },
+        )
         if driver_result.success:
             with self._lock:
                 self._active_tasks.pop(task.task_id, None)

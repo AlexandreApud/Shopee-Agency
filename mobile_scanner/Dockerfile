@@ -15,8 +15,8 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY app /app/app
 COPY scripts /app/scripts
 
-# Create mount points for persistent session state and auto-generated LAN TLS certificates
-RUN mkdir -p /app/session/diagnostics /app/certs
+# Create mount points for persistent session state, logs, and auto-generated LAN TLS certificates
+RUN mkdir -p /app/session/diagnostics /app/certs /app/logs
 
 EXPOSE 8443
 
