@@ -4,8 +4,8 @@ uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 python-dotenv>=1.0.1
 
-# Browser Automation (Shopee SPX Gateway)
-playwright>=1.45.0
+# Browser Automation (Pinned to match mcr.microsoft.com/playwright/python:v1.49.0-noble)
+playwright==1.49.0
 
 # TLS Certificate Generation for iOS Safari Camera Access over LAN
 cryptography>=42.0.0

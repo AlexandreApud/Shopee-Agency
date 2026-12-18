@@ -127,23 +127,29 @@ class PlaywrightShopeeGateway(IShopeeGateway):
 
         from playwright.sync_api import sync_playwright
 
-        self._playwright = sync_playwright().start()
-        self._browser = self._playwright.chromium.launch(
-            headless=self._settings.playwright_headless,
-            args=[
-                "--no-sandbox",
-                "--disable-setuid-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-blink-features=AutomationControlled",
-            ],
-        )
-        self._context = self._browser.new_context(
-            storage_state=str(self._settings.shopee_session_state_path),
-            accept_downloads=True,
-            viewport={"width": 1366, "height": 900},
-            locale="pt-BR",
-        )
-        return self._context
+        try:
+            if self._playwright is None:
+                self._playwright = sync_playwright().start()
+            if self._browser is None:
+                self._browser = self._playwright.chromium.launch(
+                    headless=self._settings.playwright_headless,
+                    args=[
+                        "--no-sandbox",
+                        "--disable-setuid-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-blink-features=AutomationControlled",
+                    ],
+                )
+            self._context = self._browser.new_context(
+                storage_state=str(self._settings.shopee_session_state_path),
+                accept_downloads=True,
+                viewport={"width": 1366, "height": 900},
+                locale="pt-BR",
+            )
+            return self._context
+        except Exception:
+            self._teardown_browser()
+            raise
 
     def _save_diagnostic_screenshot(self, page: Any, tag: str) -> Optional[Path]:
         """Captures a diagnostic screenshot when selectors or flows diverge from expectations."""
