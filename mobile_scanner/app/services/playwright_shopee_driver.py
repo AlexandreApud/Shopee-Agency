@@ -145,6 +145,11 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                 accept_downloads=True,
                 viewport={"width": 1366, "height": 900},
                 locale="pt-BR",
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
             )
             return self._context
         except Exception:
@@ -173,6 +178,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
 
             visible_inputs = []
             visible_buttons = []
+            body_snippet = ""
             try:
                 visible_inputs = page.eval_on_selector_all(
                     "input, textarea",
@@ -182,6 +188,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                     "button, [role='button']",
                     "els => els.filter(e => e.offsetParent !== null).map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 20)",
                 )
+                body_snippet = (page.locator("body").inner_text(timeout=1500) or "").strip()[:500]
             except Exception:
                 pass
 
@@ -194,6 +201,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
                     "all_open_tabs": all_tab_urls,
                     "visible_buttons": visible_buttons,
                     "visible_inputs": visible_inputs,
+                    "body_snippet": body_snippet,
                     "tag": tag,
                 },
             )
@@ -377,6 +385,39 @@ class PlaywrightShopeeGateway(IShopeeGateway):
     def ensure_inbound_task_ready(self) -> bool:
         return self._run_on_worker(self._ensure_inbound_task_ready_sync)
 
+    def _dismiss_blocking_modals(self, page: Any) -> None:
+        """
+        Dismisses transient Shopee SPX permission/announcement popups (e.g. 'Close' /
+        'Submit access request' or 'Got it') that can cover operational buttons.
+        """
+        dismiss_selectors = [
+            ".ssc-dialog button:has-text('Close')",
+            ".ssc-modal button:has-text('Close')",
+            "button:has-text('Close')",
+            "button:has-text('Got it')",
+            "button:has-text('Fechar')",
+        ]
+        for sel in dismiss_selectors:
+            try:
+                btn = page.locator(sel).first
+                if btn.is_visible(timeout=300):
+                    modal_text = ""
+                    try:
+                        modal_text = (page.locator(".ssc-dialog, .ssc-modal, [role='dialog']").first.inner_text(timeout=300) or "").strip()[:240]
+                    except Exception:
+                        pass
+                    record_event(
+                        event_type="playwright_modal_dismissed",
+                        message=f"Dismissed Shopee modal via {sel}",
+                        level="INFO",
+                        details={"url": page.url, "modal_text": modal_text},
+                    )
+                    btn.click()
+                    page.wait_for_timeout(500)
+                    break
+            except Exception:
+                continue
+
     def _ensure_inbound_task_ready_sync(self) -> bool:
         context = self._ensure_browser_context()
         if self._inbound_page is None or self._inbound_page.is_closed():
@@ -394,18 +435,20 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         if self._settings.shopee_inbound_task_path not in (page.url or ""):
             page.goto(target_url, wait_until="domcontentloaded")
             try:
-                page.wait_for_load_state("networkidle", timeout=10000)
+                page.wait_for_load_state("networkidle", timeout=5000)
             except Exception:
-                page.wait_for_timeout(3000)
+                page.wait_for_timeout(2000)
             self._assert_not_redirected_to_login(page)
+
+        self._dismiss_blocking_modals(page)
 
         # Wait explicitly for the React SPA to render "Drop-off Receive" before clicking
         try:
             page.locator("button:has-text('Drop-off Receive'), button:has-text('Receber Postagem')").first.wait_for(
-                state="visible", timeout=10000
+                state="visible", timeout=5000
             )
         except Exception:
-            pass
+            self._dismiss_blocking_modals(page)
 
         # Calibrated exact button from dom_snapshot.json: "Drop-off Receive"
         receive_btn_selectors = [
@@ -413,7 +456,7 @@ class PlaywrightShopeeGateway(IShopeeGateway):
             "button:has-text('Receber Postagem')",
             "button:has-text('Receber postagem')",
         ]
-        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=4000)
+        next_page, clicked = self._click_and_follow_new_tab(page, receive_btn_selectors, timeout_ms=2500)
         self._inbound_page = next_page
         if clicked:
             try:
@@ -606,9 +649,13 @@ class PlaywrightShopeeGateway(IShopeeGateway):
         target_url = self._settings.shopee_collection_receive_url
         if self._settings.shopee_collection_receive_path not in (page.url or ""):
             page.goto(target_url, wait_until="domcontentloaded")
-            page.wait_for_timeout(1800)
+            try:
+                page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                page.wait_for_timeout(1800)
             self._assert_not_redirected_to_login(page)
 
+        self._dismiss_blocking_modals(page)
         return True
 
     def submit_collection_receive_scan(self, code: str) -> DriverCollectionReceiveResult:
@@ -713,8 +760,12 @@ class PlaywrightShopeeGateway(IShopeeGateway):
 
         page = self._outbound_page
         page.goto(self._settings.shopee_outbound_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(1800)
+        try:
+            page.wait_for_load_state("networkidle", timeout=5000)
+        except Exception:
+            page.wait_for_timeout(1800)
         self._assert_not_redirected_to_login(page)
+        self._dismiss_blocking_modals(page)
 
         # Calibrated exact button from dom_snapshot.json: "Create Outbound Task"
         create_btn_selectors = [
