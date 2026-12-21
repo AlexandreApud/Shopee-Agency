@@ -4,12 +4,12 @@ Runs on the Windows PC using the real installed Google Chrome binary so Google O
 and 2-step verification (2FA) pass cleanly without anti-bot blocks, then saves
 `session/shopee_storage_state.json` for the Docker container to mount and reuse.
 
-Supports BOTH automatic login detection AND immediate manual confirmation via ENTER
-in the terminal so it never gets stuck waiting if Shopee uses a different redirect URL.
+Clears stale Shopee SPX cookies before opening `/login` (preserving Google cookies
+in `host_chrome_profile` so Google OAuth stays fast) to prevent the Shopee portal error
+`request header cookie.spx_cid OR spx_sp_cid is required`.
 
-Optional `--inspect` flag navigates to the 3 operational Shopee SPX screens and
-records visible buttons, inputs, and `/sp-api/` network calls into
-`session/diagnostics/dom_snapshot.json` for exact selector/API calibration.
+Verifies real session validity via `/sp-api/current_user` and required `spx_cid`/`spx_sp_cid`
+cookies before saving `shopee_storage_state.json`.
 """
 
 import argparse
@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
@@ -41,16 +41,96 @@ def find_host_chrome() -> Optional[str]:
 
 
 def _is_authenticated_spx_url(url: str) -> bool:
-    """Checks whether the current browser URL indicates an authenticated Shopee SPX session."""
+    """Checks whether the current browser URL indicates a post-login Shopee SPX portal route."""
     lower = (url or "").lower()
     if "spx.shopee.com.br" not in lower:
         return False
-    blocked_fragments = ["/login", "accounts.google", "signin", "auth/"]
+    blocked_fragments = ["/login", "accounts.google", "signin", "auth/", "oauth"]
     return not any(frag in lower for frag in blocked_fragments)
 
 
-def capture_session(inspect_dom: bool = False) -> None:
-    """Opens Chrome for interactive Shopee SPX login and saves Playwright storage_state."""
+def _has_required_spx_cid_cookie(cookies: Iterable[Dict[str, Any]]) -> bool:
+    """Checks whether either `spx_cid` or `spx_sp_cid` cookie is present and non-empty."""
+    for cookie in cookies:
+        name = str(cookie.get("name") or "").strip()
+        value = str(cookie.get("value") or "").strip()
+        if name in {"spx_cid", "spx_sp_cid"} and bool(value):
+            return True
+    return False
+
+
+def _is_valid_current_user_payload(payload: Any) -> bool:
+    """Validates a `/sp-api/current_user` JSON response confirming an active operator session."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("retcode") != 0:
+        return False
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return False
+    return bool(data.get("email") or data.get("user_id") or data.get("uid") or data.get("name"))
+
+
+def _clear_stale_shopee_cookies(context: Any) -> None:
+    """
+    Clears only Shopee SPX cookies so stale/partial sessions do not trigger
+    `cookie.spx_cid OR spx_sp_cid is required`, while keeping Google cookies intact.
+    """
+    try:
+        context.clear_cookies(domain="sp.spx.shopee.com.br")
+        context.clear_cookies(domain=".spx.shopee.com.br")
+        context.clear_cookies(domain=".shopee.com.br")
+    except TypeError:
+        # Older Playwright versions do not support domain filter on clear_cookies
+        pass
+    except Exception:
+        pass
+
+
+def _probe_live_session(context: Any, page: Any) -> tuple[bool, str]:
+    """
+    Confirms the browser holds a live authenticated Shopee SPX session by calling
+    `/sp-api/current_user` in the page context and verifying cookie state.
+    """
+    try:
+        cookies = context.cookies(["https://sp.spx.shopee.com.br"])
+    except Exception:
+        cookies = []
+
+    has_cid_cookie = _has_required_spx_cid_cookie(cookies)
+
+    try:
+        payload = page.evaluate(
+            """async () => {
+                try {
+                    const resp = await fetch('/sp-api/current_user', {
+                        method: 'GET',
+                        credentials: 'include'
+                    });
+                    if (!resp.ok) return { retcode: -1, http_status: resp.status };
+                    return await resp.json();
+                } catch (e) {
+                    return { retcode: -1, error: String(e) };
+                }
+            }"""
+        )
+    except Exception as exc:
+        return False, f"falha ao consultar current_user ({exc})"
+
+    if _is_valid_current_user_payload(payload):
+        user_label = (payload.get("data") or {}).get("email") or (payload.get("data") or {}).get("name") or "autenticado"
+        cid_note = "spx_cid OK" if has_cid_cookie else "spx_cid via sessao"
+        return True, f"{user_label} ({cid_note})"
+
+    raw_msg = payload.get("message") if isinstance(payload, dict) else ""
+    retcode = payload.get("retcode") if isinstance(payload, dict) else "N/A"
+    if not has_cid_cookie:
+        return False, f"cookie spx_cid/spx_sp_cid ausente (retcode={retcode} {raw_msg})".strip()
+    return False, f"current_user ainda nao autenticado (retcode={retcode} {raw_msg})".strip()
+
+
+def capture_session(inspect_dom: bool = False, keep_cookies: bool = False) -> None:
+    """Opens Chrome on the Shopee SPX login page and saves a verified Playwright storage_state."""
     from playwright.sync_api import sync_playwright
 
     settings = get_settings()
@@ -62,19 +142,21 @@ def capture_session(inspect_dom: bool = False) -> None:
     print("=" * 72)
     print("  CAPTURA DE SESSAO SHOPEE SPX (GOOGLE OAUTH + 2FA)")
     print("=" * 72)
-    print(f"[+] Abrindo portal: {settings.shopee_inbound_url}")
-    print("[+] Se ja estiver logado ou assim que concluir o login no Chrome,")
-    print("    voce pode APERTAR [ENTER] AQUI NO TERMINAL para salvar na hora!")
+    print(f"[+] Abrindo tela de login: {settings.shopee_login_url}")
+    print("[+] Faca o login normalmente no Chrome. Assim que a Shopee confirmar")
+    print("    a sessao (cookies spx_cid + usuario ativo), sera salvo automaticamente.")
+    print("[+] Se preferir forcar a verificacao/salvamento, aperte [ENTER] aqui.")
     print("=" * 72, flush=True)
 
     manual_confirm = threading.Event()
 
     def _wait_enter() -> None:
-        try:
-            input()
-            manual_confirm.set()
-        except EOFError:
-            pass
+        while True:
+            try:
+                input()
+                manual_confirm.set()
+            except EOFError:
+                break
 
     input_thread = threading.Thread(target=_wait_enter, daemon=True)
     input_thread.start()
@@ -93,16 +175,20 @@ def capture_session(inspect_dom: bool = False) -> None:
             ],
             viewport=None,
         )
+
+        if not keep_cookies:
+            print("[+] Limpando cookies antigos da Shopee SPX (mantendo conta Google)...", flush=True)
+            _clear_stale_shopee_cookies(context)
+
         page = context.pages[0] if context.pages else context.new_page()
-        # Open inbound URL directly: if already logged in via persistent profile, skips /login automatically
         try:
-            page.goto(settings.shopee_inbound_url, timeout=60000)
+            page.goto(settings.shopee_login_url, timeout=60000)
         except Exception:
             pass
 
         authenticated = False
         last_seen_url = ""
-        deadline = time.time() + 300  # 5 minutes window
+        deadline = time.time() + 360  # 6 minutes window
 
         while time.time() < deadline:
             open_pages = [pg for pg in context.pages if not pg.is_closed()]
@@ -120,27 +206,32 @@ def capture_session(inspect_dom: bool = False) -> None:
                 last_seen_url = curr_url
 
             if manual_confirm.is_set():
-                print("[+] Confirmacao manual recebida via ENTER!", flush=True)
-                authenticated = True
-                page = active_page
-                break
+                manual_confirm.clear()
+                ok, detail = _probe_live_session(context, active_page)
+                if ok:
+                    print(f"[+] Confirmacao manual validada! Operador: {detail}", flush=True)
+                    authenticated = True
+                    page = active_page
+                    break
+                print(f"[!] Ainda nao esta logado na Shopee ({detail}). Conclua o login no Chrome e tente ENTER novamente.", flush=True)
 
             for pg in open_pages:
                 try:
                     u = pg.url or ""
                     if _is_authenticated_spx_url(u):
-                        # Wait briefly so post-login cookies finish flushing
-                        print(f"[+] Sessao autenticada detectada em: {u}", flush=True)
-                        time.sleep(2.5)
-                        authenticated = True
-                        page = pg
-                        break
+                        ok, detail = _probe_live_session(context, pg)
+                        if ok:
+                            print(f"[+] Sessao autenticada confirmada ({detail}) em: {u}", flush=True)
+                            time.sleep(1.5)
+                            authenticated = True
+                            page = pg
+                            break
                 except Exception:
                     continue
 
             if authenticated:
                 break
-            time.sleep(0.75)
+            time.sleep(1.0)
 
         if not authenticated:
             print("[X] Login nao foi concluido dentro do tempo limite.")
@@ -236,5 +327,10 @@ if __name__ == "__main__":
         action="store_true",
         help="Also inspect the 3 Shopee SPX operational pages for selector & API calibration.",
     )
+    parser.add_argument(
+        "--keep-cookies",
+        action="store_true",
+        help="Keep existing Shopee SPX cookies instead of clearing stale ones before login.",
+    )
     args = parser.parse_args()
-    capture_session(inspect_dom=args.inspect)
+    capture_session(inspect_dom=args.inspect, keep_cookies=args.keep_cookies)
